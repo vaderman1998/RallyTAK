@@ -14,6 +14,62 @@ import 'tak_packet.dart';
 import 'tak_packet_v2.dart';
 import 'transports.dart';
 
+/// Debug builds note what passes between the app and the radio, to compare
+/// against another client's log. Nothing is written in a release build.
+void _log(String line) {
+  if (kDebugMode) debugPrint('MT| $line');
+}
+
+String _node(int n) => n == 0xFFFFFFFF ? 'all' : '!${n.toRadixString(16).padLeft(8, '0')}';
+
+/// One line saying what a message from the radio holds, without its contents.
+String? _describe(Uint8List data) {
+  try {
+    for (final f in ProtoReader(data).fields) {
+      if (f.number != 2 || f.wireType != 2) continue;
+      var from = 0, to = 0, channel = 0;
+      String? body;
+      for (final m in f.message.fields) {
+        switch (m.number) {
+          case 1:
+            from = m.intValue;
+          case 2:
+            to = m.intValue;
+          case 3:
+            channel = m.intValue;
+          case 4:
+            if (m.wireType != 2) break;
+            var port = 0, len = 0;
+            String extra = '';
+            for (final d in m.message.fields) {
+              if (d.number == 1) port = d.intValue;
+              if (d.number == 2 && d.wireType == 2) {
+                len = d.bytesValue.length;
+                if (port == PortNum.atakPlugin) {
+                  final parts = [
+                    for (final t in ProtoReader(d.bytesValue).fields)
+                      switch (t.number) {
+                        1 => t.boolean ? 'compressed' : 'plain',
+                        5 => 'position',
+                        6 => 'chat',
+                        _ => null,
+                      }
+                  ].whereType<String>();
+                  extra = ' (${parts.join(', ')})';
+                }
+              }
+            }
+            body = 'port=$port len=$len$extra';
+          case 5:
+            if (m.wireType == 2) body = 'ENCRYPTED, not readable with our channels, len=${m.bytesValue.length}';
+        }
+      }
+      return 'rx ${_node(from)} -> ${_node(to)} ch=$channel ${body ?? 'no content'}';
+    }
+  } catch (_) {}
+  return null;
+}
+
 /// Owns the link to a Meshtastic radio: handshake, node database, TAK packet
 /// send/receive, and reconnection.
 class MeshtasticService {
@@ -157,6 +213,10 @@ class MeshtasticService {
   }
 
   void _onFromRadio(Uint8List data) {
+    if (kDebugMode) {
+      final line = _describe(data);
+      if (line != null) _log(line);
+    }
     final msg = FromRadio.decode(data);
     if (msg.myNodeNum != null) myNodeNum = msg.myNodeNum;
     final info = msg.nodeInfo;
@@ -166,12 +226,17 @@ class MeshtasticService {
       _emitNode(node);
     }
     if (msg.lora != null) {
+      _log('radio: region=${msg.lora!.region} preset=${msg.lora!.modemPreset} usePreset=${msg.lora!.usePreset} '
+          'me=${myNodeNum == null ? '?' : _node(myNodeNum!)}');
       lora = msg.lora;
       nodesRevision.value++;
     }
     final c = msg.channel;
     if (c != null && c.index >= 0 && c.index < MeshChannel.maxChannels) {
       channels[c.index] = c;
+      if (c.isActive) {
+        _log('channel ${c.index}${c.isPrimary ? ' (primary)' : ''}: name="${c.name}" ${c.keyLabel}');
+      }
       nodesRevision.value++;
     }
     final p = msg.packet;
@@ -193,8 +258,15 @@ class MeshtasticService {
         onEvent(e);
       case PortNum.atakPlugin:
         final e = TakPacket.decode(p.payload, fromNode: p.from, selfUid: selfUid, roomFor: chatRoomFor);
-        if (e == null || e.uid == selfUid) return;
-        if (e.isChat && _seenChat(e)) return;
+        if (e == null || e.uid == selfUid) {
+          _log('  TAK packet not used: ${e == null ? 'not for us, a receipt, or unreadable' : 'our own'}');
+          return;
+        }
+        if (e.isChat && _seenChat(e)) {
+          _log('  chat dropped as a repeat');
+          return;
+        }
+        _log('  TAK ${e.isChat ? 'chat' : 'position'} taken');
         _takNodes.add(p.from);
         onEvent(e);
       case PortNum.position:
@@ -325,14 +397,19 @@ class MeshtasticService {
   Future<String?> send(CotEvent e, {bool full = false}) async {
     final t = _transport;
     if (t == null || !isConnected) return 'radio not connected';
-    if (full && e.isChat) return sendCot(e);
+    if (full && e.isChat) {
+      _log('tx chat in full on the forwarder port (not readable by clients that only take TAK packets)');
+      return sendCot(e);
+    }
     final payload = TakPacket.encode(e, selfUid: selfUid, selfCallsign: selfCallsign());
     if (payload == null) return 'this item type cannot be sent over Meshtastic';
     if (payload.length > maxPayload) return e.isChat ? sendCot(e) : 'too long for a LoRa packet';
     try {
       await t.send(ToRadio.packet(portnum: PortNum.atakPlugin, payload: payload, channel: channel));
+      _log('tx TAK ${e.isChat ? 'chat' : 'position'} port=${PortNum.atakPlugin} ch=$channel len=${payload.length}');
       return null;
     } catch (err) {
+      _log('tx FAILED: $err');
       _dropped('$err', _generation);
       return '$err';
     }

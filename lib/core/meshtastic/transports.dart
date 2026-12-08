@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:usb_serial/usb_serial.dart';
 
@@ -123,7 +123,11 @@ class BleTransport implements MeshTransport {
 
   @override
   Future<void> send(Uint8List toRadio) async {
-    await _toRadio!.write(toRadio, withoutResponse: false);
+    // An iPhone settles on a smaller packet size than we ask Android for, and
+    // a message longer than that is refused unless sent as a long write.
+    final room = (_device?.mtuNow ?? 23) - 3;
+    if (kDebugMode) debugPrint('MT| ble write ${toRadio.length} bytes, room for $room');
+    await _toRadio!.write(toRadio, withoutResponse: false, allowLongWrite: toRadio.length > room);
     // The reply to a request is queued on fromRadio; fetch it.
     unawaited(_drain());
   }
