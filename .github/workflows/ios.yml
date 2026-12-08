@@ -1,0 +1,52 @@
+name: iOS build check
+
+# Compiles the iOS app on a Mac runner without signing it, to catch build
+# errors. Mac minutes are billed at ten times the normal rate on a private
+# repository, so this runs only when started by hand or when the iOS project
+# or the dependencies change.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'ios/**'
+      - 'pubspec.yaml'
+      - 'pubspec.lock'
+      - '.github/workflows/ios.yml'
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+
+      - name: Versions
+        run: |
+          flutter --version
+          xcodebuild -version
+
+      - run: flutter pub get
+
+      - name: Build for iPhone, unsigned
+        run: flutter build ios --release --no-codesign
+
+      - name: Keep the build log if it failed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-build-logs
+          path: |
+            ~/Library/Logs/DiagnosticReports
+            build/ios/**/*.log
+          if-no-files-found: ignore
