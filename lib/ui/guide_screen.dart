@@ -150,6 +150,8 @@ const List<GuideTopic> guideTopics = [
       'Turn on "Send map points" if markers should go out over the radio too.',
     ],
     notes: [
+      '"Reset channels to default" under "Region and channels" puts the radio back on the one public channel '
+          'it shipped with.',
       'This works with people using ATAK with the Meshtastic plugin.',
       'Radio airtime is limited. A longer "Meshtastic interval" under Position reporting is kinder to the mesh.',
     ],

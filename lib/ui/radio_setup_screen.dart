@@ -109,6 +109,23 @@ class _RadioSetupScreenState extends State<RadioSetupScreen> {
     if (app.settings.meshtasticChannel == channel.index) app.settings.meshtasticChannel = 0;
   }
 
+  Future<void> _resetChannels() async {
+    final app = context.read<AppState>();
+    final ok = await _confirm(
+      'Reset channels to default?',
+      'The radio goes back to the single public channel it shipped with. Every other channel and its key is '
+          'erased from the radio, so save a share link first if you will need them again. '
+          'Region and modem preset are kept.',
+      'Reset',
+    );
+    if (!ok) return;
+    await _apply(app.meshtastic.resetChannels, 'Channels reset to default, radio is restarting');
+    // Only when it went through: the slot TAK traffic used is gone.
+    if (!(app.meshtastic.channels[app.settings.meshtasticChannel]?.isActive ?? false)) {
+      app.settings.meshtasticChannel = 0;
+    }
+  }
+
   Future<void> _share() async {
     final mesh = context.read<AppState>().meshtastic;
     final url = SharedChannels.build(mesh.channels.values, mesh.lora);
@@ -298,6 +315,13 @@ class _RadioSetupScreenState extends State<RadioSetupScreen> {
               subtitle: const Text('Get a link that sets up another radio the same way'),
               enabled: ready && active.isNotEmpty,
               onTap: _share,
+            ),
+            ListTile(
+              leading: const Icon(Icons.settings_backup_restore),
+              title: const Text('Reset channels to default'),
+              subtitle: const Text('Back to the one public channel a radio ships with'),
+              enabled: ready && mesh.channels.isNotEmpty,
+              onTap: _resetChannels,
             ),
             const Padding(
               padding: EdgeInsets.all(16),

@@ -205,7 +205,7 @@ Future<ServerConfig> enrollWithServer({
     // 3. Have the server sign it.
     final signed = await call(
       'POST',
-      '$base/signClient/v2?clientUid=${Uri.encodeQueryComponent(clientUid)}&version=RallyTAK-0.19.0',
+      '$base/signClient/v2?clientUid=${Uri.encodeQueryComponent(clientUid)}&version=RallyTAK-0.20.0',
       body: _pemBody(generated.csrPem),
     );
 

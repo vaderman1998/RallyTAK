@@ -459,6 +459,28 @@ class MeshtasticService {
     return null;
   }
 
+  /// Puts the channel list back the way a radio ships: one primary channel
+  /// with no name and the public default key, every other slot empty. Region
+  /// and modem preset are left alone. The radio restarts to apply it.
+  Future<String?> resetChannels() async {
+    if (channels.isEmpty) return _notRead;
+    final next = [
+      MeshChannel(index: 0, role: ChannelRole.primary, psk: MeshChannel.defaultPsk),
+      for (var i = 1; i < MeshChannel.maxChannels; i++) MeshChannel(index: i),
+    ];
+    final problem = await _admin((me) => [
+          ToRadio.adminMessage(ToRadio.beginEdit(), myNodeNum: me),
+          for (final c in next) ToRadio.adminMessage(ToRadio.setChannel(c), myNodeNum: me),
+          ToRadio.adminMessage(ToRadio.commitEdit(), myNodeNum: me),
+        ]);
+    if (problem != null) return problem;
+    for (final c in next) {
+      channels[c.index] = c;
+    }
+    nodesRevision.value++;
+    return null;
+  }
+
   /// Applies channels from a share link. With [replace] they become the
   /// radio's whole channel list, and the link's modem preset is adopted so we
   /// end up on the same frequency slot as whoever shared it; otherwise they
