@@ -427,6 +427,18 @@ class SharedChannels {
 }
 
 /// One message from the radio to the client.
+/// `Config.DeviceConfig.Role` values this app cares about.
+class DeviceRole {
+  static const int client = 0;
+  static const int tak = 7;
+  static const int takTracker = 10;
+
+  /// In these roles the radio's firmware rewrites TAK packets on their way
+  /// out (compressing their text), and only a radio in the same kind of role
+  /// undoes it. Clients behind radios in other roles cannot read the result.
+  static bool rewritesTak(int? role) => role == tak || role == takTracker;
+}
+
 class FromRadio {
   MeshPacket? packet;
   int? myNodeNum;
@@ -435,6 +447,9 @@ class FromRadio {
   int? configCompleteId;
   LoraConfig? lora;
   MeshChannel? channel;
+
+  /// `Config.device.role`, when this message carries the device settings.
+  int? deviceRole;
 
   static FromRadio decode(List<int> data) {
     final out = FromRadio();
@@ -457,6 +472,14 @@ class FromRadio {
           if (f.wireType != 2) break;
           for (final m in f.message.fields) {
             if (m.number == 6 && m.wireType == 2) out.lora = LoraConfig(Uint8List.fromList(m.bytesValue));
+            if (m.number == 1 && m.wireType == 2) {
+              // An unset role is the default, Client.
+              var role = DeviceRole.client;
+              for (final d in m.message.fields) {
+                if (d.number == 1) role = d.intValue;
+              }
+              out.deviceRole = role;
+            }
           }
         case 7:
           out.configCompleteId = f.intValue;

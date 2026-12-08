@@ -53,6 +53,12 @@ class AppState extends ChangeNotifier {
     meshSa = MeshSa(selfUid: settings.uid, onEvent: ingest);
     meshtastic = MeshtasticService(selfUid: settings.uid, selfCallsign: () => settings.callsign, onEvent: ingest)
       ..chatRoomFor = radioRoomKind;
+    meshtastic.takRole.addListener(() {
+      if (meshtastic.takRole.value) {
+        notice.value = 'Your Meshtastic radio is in a TAK role, which stops other TAK apps reading what you send. '
+            'See Settings > Meshtastic radio.';
+      }
+    });
     beartooth = BeartoothService(selfUid: settings.uid, selfCallsign: () => settings.callsign, onEvent: ingest);
     for (final l in <Listenable>[
       meshSa.running,

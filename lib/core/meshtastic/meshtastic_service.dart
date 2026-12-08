@@ -90,6 +90,12 @@ class MeshtasticService {
   /// The radio's LoRa settings, once it has reported them.
   LoraConfig? lora;
 
+  /// The connected radio's device role, once it has reported its settings.
+  int? deviceRole;
+
+  /// True while the connected radio is in a role that rewrites TAK packets.
+  final ValueNotifier<bool> takRole = ValueNotifier(false);
+
   /// The radio's channel slots by index, once it has reported them.
   final Map<int, MeshChannel> channels = {};
 
@@ -174,6 +180,8 @@ class MeshtasticService {
       );
       // The radio reports its settings afresh on every connection.
       lora = null;
+      deviceRole = null;
+      takRole.value = false;
       channels.clear();
       await t.send(ToRadio.wantConfig(Random().nextInt(0x7FFFFFFE) + 1));
       if (t.needsHeartbeat) {
@@ -224,6 +232,12 @@ class MeshtasticService {
       final node = nodes.putIfAbsent(msg.nodeInfoNum!, () => MeshNode(msg.nodeInfoNum!))..mergeNodeInfo(info);
       nodesRevision.value++;
       _emitNode(node);
+    }
+    if (msg.deviceRole != null) {
+      deviceRole = msg.deviceRole;
+      takRole.value = DeviceRole.rewritesTak(deviceRole);
+      _log('radio: device role $deviceRole${takRole.value ? ' (a TAK role: packets get rewritten)' : ''}');
+      nodesRevision.value++;
     }
     if (msg.lora != null) {
       _log('radio: region=${msg.lora!.region} preset=${msg.lora!.modemPreset} usePreset=${msg.lora!.usePreset} '

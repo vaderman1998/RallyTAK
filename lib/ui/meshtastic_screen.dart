@@ -176,6 +176,29 @@ class _MeshtasticScreenState extends State<MeshtasticScreen> {
                 : (active ? Text('${s.meshtasticTransport.toUpperCase()} · ${s.meshtasticAddress}') : null),
             trailing: active ? TextButton(onPressed: _disconnect, child: const Text('Disconnect')) : null,
           ),
+          if (state == LinkState.connected && mesh.takRole.value)
+            Card(
+              margin: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+              color: const Color(0xFF5D4037),
+              child: const Padding(
+                padding: EdgeInsets.all(12),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(Icons.warning_amber_rounded, color: Color(0xFFFFCA28)),
+                    SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        'This radio is in a TAK device role. In that role the radio changes TAK messages before '
+                        'sending them, and people whose radios are in another role may see your radio\'s name '
+                        'instead of your callsign and miss your chat. Set the radio\'s device role to Client in '
+                        'the Meshtastic app, or put every radio on the team in the same role.',
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           if (!active) ...[
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),

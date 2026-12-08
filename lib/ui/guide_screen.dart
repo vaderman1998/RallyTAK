@@ -153,6 +153,8 @@ const List<GuideTopic> guideTopics = [
       '"Reset channels to default" under "Region and channels" puts the radio back on the one public channel '
           'it shipped with.',
       'This works with people using ATAK with the Meshtastic plugin.',
+      'Keep the radio\'s device role on Client, or use the same role on every radio. A radio in a TAK role '
+          'changes messages in a way radios in other roles do not undo; RallyTAK warns you when it sees one.',
       'Radio airtime is limited. A longer "Meshtastic interval" under Position reporting is kinder to the mesh.',
     ],
   ),
