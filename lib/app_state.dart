@@ -194,7 +194,7 @@ class AppState extends ChangeNotifier {
   }
 
   void _applyKeepScreenOn() {
-    if (Platform.isAndroid) {
+    if (Platform.isAndroid || Platform.isIOS) {
       _platform.invokeMethod('keepScreenOn', settings.keepScreenOn).catchError((_) => null);
     }
   }
@@ -235,6 +235,11 @@ class AppState extends ChangeNotifier {
       _gpsIntervalInUse = settings.gpsIntervalSec;
       final interval = Duration(seconds: _gpsIntervalInUse);
       final background = _backgroundInUse = settings.runInBackground;
+      if (background && Platform.isIOS && perm == LocationPermission.whileInUse) {
+        // Staying connected with the screen off needs "Always" on an iPhone.
+        // iOS only offers the change once "While Using" has been granted.
+        _platform.invokeMethod('requestAlwaysLocation').catchError((_) => null);
+      }
       if (background && Platform.isAndroid) {
         // The notification that keeps the app alive is hidden without this,
         // though the app still runs.

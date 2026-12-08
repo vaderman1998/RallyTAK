@@ -68,6 +68,8 @@
 	</array>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Your position is shown on the map and shared with your team when position sharing is on.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Your position is shown on the map and shared with your team when position sharing is on, including while RallyTAK is in the background if you turn that on.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Bluetooth is used to connect to your Meshtastic or Beartooth radio.</string>
 	<key>NSLocalNetworkUsageDescription</key>
