@@ -15,6 +15,18 @@ subprojects {
     val newSubprojectBuildDir: Directory = newBuildDir.dir(project.name)
     project.layout.buildDirectory.value(newSubprojectBuildDir)
 }
+// The plugins live in the pub cache on another drive from this project, and
+// their unit-test resource task cannot express a path between two drives,
+// which stops Android Studio from syncing. Those plugin tests are never run
+// from here, so the task is switched off.
+subprojects {
+    if (name != "app") {
+        afterEvaluate {
+            extensions.findByType(com.android.build.gradle.LibraryExtension::class.java)
+                ?.testOptions?.unitTests?.isIncludeAndroidResources = false
+        }
+    }
+}
 subprojects {
     project.evaluationDependsOn(":app")
 }
