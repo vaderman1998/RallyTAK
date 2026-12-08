@@ -49,17 +49,48 @@ flutter {
     source = "../.."
 }
 
-// A debug build also leaves a copy named after its version, beside the
-// app-debug.apk the Flutter tool itself looks for.
-val debugApkName = "RallyTAK-${flutter.versionName}.apk"
+// Every build also leaves a copy named after its version: RallyTAK-1.2.3.apk
+// for a release, RallyTAK-1.2.3-debug.apk for a debug build. The app-*.apk
+// files stay, as the Flutter tool and Android Studio look for those names.
+fun leaveNamedCopy(source: File, into: File, name: String, debug: Boolean) {
+    if (!source.isFile) return
+    into.listFiles { f ->
+        f.name.startsWith("RallyTAK-") && f.name.endsWith(".apk") && f.name.endsWith("-debug.apk") == debug
+    }?.forEach { it.delete() }
+    copy {
+        from(source)
+        into(into)
+        rename { name }
+    }
+}
+
+val versionedName = "RallyTAK-${flutter.versionName}"
 tasks.matching { it.name == "assembleDebug" }.configureEach {
     doLast {
-        val out = layout.buildDirectory.dir("outputs/flutter-apk").get().asFile
-        out.listFiles { f -> f.name.startsWith("RallyTAK-") && f.name.endsWith(".apk") }?.forEach { it.delete() }
-        copy {
-            from(layout.buildDirectory.file("outputs/apk/debug/app-debug.apk"))
-            into(out)
-            rename { debugApkName }
+        leaveNamedCopy(
+            layout.buildDirectory.file("outputs/apk/debug/app-debug.apk").get().asFile,
+            layout.buildDirectory.dir("outputs/flutter-apk").get().asFile,
+            "$versionedName-debug.apk",
+            debug = true,
+        )
+    }
+}
+tasks.matching { it.name == "assembleRelease" }.configureEach {
+    doLast {
+        // Android Studio's "Generate Signed APK" has the build write straight
+        // into the folder chosen there; the copy goes beside it.
+        val chosen = (project.findProperty("android.injected.apk.location") as String?)?.let { file(it) }
+        val signed = listOfNotNull(chosen?.resolve("app-release.apk"), chosen?.resolve("release/app-release.apk"))
+            .firstOrNull { it.isFile }
+        if (signed != null) {
+            leaveNamedCopy(signed, signed.parentFile, "$versionedName.apk", debug = false)
+        } else {
+            leaveNamedCopy(
+                layout.buildDirectory.file("outputs/apk/release/app-release.apk").get().asFile,
+                layout.buildDirectory.dir("outputs/flutter-apk").get().asFile,
+                "$versionedName.apk",
+                debug = false,
+            )
         }
     }
 }
