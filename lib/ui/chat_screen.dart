@@ -332,7 +332,8 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
     final scheme = Theme.of(context).colorScheme;
     final kind = app.kindOf(widget.conversationId);
     final group = app.groups[widget.conversationId];
-    final locked = group?.locked ?? false;
+    final chatOff = app.settings.blockChat;
+    final locked = (group?.locked ?? false) || chatOff;
     final isRoom = kind == ChatKind.team || kind == ChatKind.role || kind == ChatKind.group;
     final memberCount = isRoom ? app.roomMembers(widget.conversationId).length : 0;
     // A thread opened before its first message has no stored name yet.
@@ -347,7 +348,7 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
             Text(title),
             if (isRoom)
               Text(
-                locked
+                (group?.locked ?? false)
                     ? 'You are no longer in this group'
                     : (memberCount == 0 ? 'Nobody else here yet' : '$memberCount other${memberCount == 1 ? '' : 's'}'),
                 style: const TextStyle(fontSize: 12, color: Colors.white60),
@@ -429,8 +430,11 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
                       maxLength: app.meshtastic.isConnected && !isRoom ? 180 : null,
                       textInputAction: TextInputAction.send,
                       onSubmitted: (_) => _send(),
-                      decoration: const InputDecoration(
-                          hintText: 'Message', border: OutlineInputBorder(), isDense: true, counterText: ''),
+                      decoration: InputDecoration(
+                          hintText: chatOff ? 'Sending is switched off by the administrator' : 'Message',
+                          border: const OutlineInputBorder(),
+                          isDense: true,
+                          counterText: ''),
                     ),
                   ),
                   IconButton(icon: const Icon(Icons.send), tooltip: 'Send', onPressed: locked ? null : _send),

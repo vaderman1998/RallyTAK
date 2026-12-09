@@ -16,6 +16,9 @@
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false"/>
     <!-- Meshtastic over USB serial -->
     <uses-feature android:name="android.hardware.usb.host" android:required="false"/>
+    <!-- Scanning a server sign-in QR code -->
+    <uses-permission android:name="android.permission.CAMERA"/>
+    <uses-feature android:name="android.hardware.camera" android:required="false"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <!-- Keep running with the screen off or another app in front -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>

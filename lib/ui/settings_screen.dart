@@ -9,10 +9,13 @@ import '../app_state.dart';
 import '../core/cot/cot_builders.dart';
 import '../core/settings.dart';
 import '../core/tak/tak_connection.dart';
+import 'admin_lock_screen.dart';
 import 'beartooth_screen.dart';
+import 'exit_dialog.dart';
 import 'guide_screen.dart';
 import 'maps_screen.dart';
 import 'packages_screen.dart';
+import 'qr_actions.dart';
 import 'meshtastic_screen.dart';
 import 'missions_screen.dart';
 import 'servers_screen.dart';
@@ -192,6 +195,7 @@ class SettingsScreen extends StatelessWidget {
     final app = context.watch<AppState>();
     final s = app.settings;
     final share = s.broadcastPosition;
+    final free = !s.lockReporting;
     final radio = app.meshtastic.state.value;
 
     return Scaffold(
@@ -266,12 +270,18 @@ class SettingsScreen extends StatelessWidget {
             ),
 
           const SectionHeader('Position reporting'),
+          if (!free)
+            const ListTile(
+              dense: true,
+              leading: Icon(Icons.lock_outline, size: 20),
+              title: Text('Locked by the administrator'),
+            ),
           SwitchListTile(
             secondary: const Icon(Icons.share_location),
             title: const Text('Share my position'),
             subtitle: Text(share ? 'Teammates can see where I am' : 'I can see others but they cannot see me'),
             value: share,
-            onChanged: (v) => s.broadcastPosition = v,
+            onChanged: free ? (v) => s.broadcastPosition = v : null,
           ),
           IntervalTile(
             icon: Icons.dns_outlined,
@@ -281,7 +291,7 @@ class SettingsScreen extends StatelessWidget {
             min: 1,
             max: 3600,
             presets: const [5, 15, 30, 60, 300],
-            enabled: share,
+            enabled: share && free,
             onChanged: (v) => s.serverIntervalSec = v,
           ),
           IntervalTile(
@@ -292,7 +302,7 @@ class SettingsScreen extends StatelessWidget {
             min: 1,
             max: 3600,
             presets: const [3, 10, 30, 60],
-            enabled: share,
+            enabled: share && free,
             onChanged: (v) => s.meshSaIntervalSec = v,
           ),
           IntervalTile(
@@ -303,7 +313,7 @@ class SettingsScreen extends StatelessWidget {
             min: 15,
             max: 3600,
             presets: const [30, 60, 120, 300, 900],
-            enabled: share,
+            enabled: share && free,
             onChanged: (v) => s.meshtasticIntervalSec = v,
           ),
           IntervalTile(
@@ -314,7 +324,7 @@ class SettingsScreen extends StatelessWidget {
             min: 30,
             max: 86400,
             presets: const [60, 180, 300, 900],
-            enabled: share,
+            enabled: share && free,
             onChanged: (v) => s.staleSec = v,
           ),
           IntervalTile(
@@ -325,6 +335,7 @@ class SettingsScreen extends StatelessWidget {
             min: 1,
             max: 300,
             presets: const [1, 2, 5, 10, 30],
+            enabled: free,
             onChanged: (v) => s.gpsIntervalSec = v,
           ),
           IntervalTile(
@@ -465,6 +476,23 @@ class SettingsScreen extends StatelessWidget {
             onChanged: (v) => s.keepScreenOn = v,
           ),
 
+          const SectionHeader('Administrator'),
+          ListTile(
+            leading: Icon(s.adminLocked || s.serverPolicies.isNotEmpty ? Icons.lock_outline : Icons.lock_open_outlined),
+            title: const Text('Admin lock'),
+            subtitle: Text(s.adminLocked || s.serverPolicies.isNotEmpty
+                ? describeAdminLock(s)
+                : 'Lock reporting settings and limit what this device can send'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => openAdminLock(context),
+          ),
+          ListTile(
+            leading: const Icon(Icons.qr_code_scanner),
+            title: const Text('Scan a settings QR code'),
+            subtitle: const Text('Set callsign, team, intervals and locks from a code'),
+            onTap: () => scanQrCode(context),
+          ),
+
           const SectionHeader('About'),
           ListTile(
             leading: const Icon(Icons.fingerprint),
@@ -486,6 +514,13 @@ class SettingsScreen extends StatelessWidget {
           ),
           const ListTile(
               leading: Icon(Icons.info_outline), title: Text('RallyTAK'), subtitle: Text('Version $takvVersion')),
+          if (app.canExit)
+            ListTile(
+              leading: const Icon(Icons.power_settings_new),
+              title: const Text('Exit RallyTAK'),
+              subtitle: const Text('Stop sharing and disconnect until the app is opened again'),
+              onTap: () => confirmExit(context),
+            ),
           const SizedBox(height: 24),
         ],
       ),

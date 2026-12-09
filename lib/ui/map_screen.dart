@@ -335,8 +335,12 @@ class MapScreenState extends State<MapScreen> {
                         ),
                       ),
                       const SizedBox(width: 8),
-                      Column(
-                        mainAxisSize: MainAxisSize.min,
+                      // A second column forms to the left when the screen is
+                      // too short for one, as it is in landscape.
+                      Wrap(
+                        direction: Axis.vertical,
+                        textDirection: TextDirection.rtl,
+                        runSpacing: 8,
                         children: [
                           _MapButton(
                             icon: Icons.layers_outlined,
@@ -572,7 +576,7 @@ class MapScreenState extends State<MapScreen> {
           ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Keep drawing')),
-            FilledButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('Save & share')),
+            FilledButton(onPressed: () => Navigator.pop(dialog, true), child: Text(app.canShareShapes ? 'Save & share' : 'Save')),
           ],
         ),
       ),
@@ -764,14 +768,16 @@ class MapScreenState extends State<MapScreen> {
                         onPressed: () => drop(navigate: false, share: false),
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: FilledButton.icon(
-                        icon: const Icon(Icons.share_location),
-                        label: const Text('Drop & share'),
-                        onPressed: () => drop(navigate: false),
+                    if (app.canSharePoints) ...[
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: FilledButton.icon(
+                          icon: const Icon(Icons.share_location),
+                          label: const Text('Drop & share'),
+                          onPressed: () => drop(navigate: false),
+                        ),
                       ),
-                    ),
+                    ],
                   ],
                 ),
                 const SizedBox(height: 8),
@@ -797,7 +803,7 @@ class MapScreenState extends State<MapScreen> {
                     Expanded(
                       child: FilledButton.tonalIcon(
                         icon: const Icon(Icons.flag_outlined),
-                        label: const Text('Share & navigate'),
+                        label: Text(app.canSharePoints ? 'Share & navigate' : 'Drop & navigate'),
                         onPressed: () => drop(navigate: true),
                       ),
                     ),

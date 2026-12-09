@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
@@ -145,6 +146,55 @@ class ServerConfig {
       );
 }
 
+/// Restrictions a TAK Server placed on this device, and when it last
+/// confirmed them. They lapse [lifetime] after that, so a phone that can no
+/// longer reach the server is not left locked for good.
+class ServerPolicy {
+  ServerPolicy({
+    required this.serverId,
+    required this.serverName,
+    required this.fetched,
+    this.lockReporting = false,
+    this.blockMarkerSharing = false,
+    this.blockShapeSharing = false,
+    this.blockChat = false,
+  });
+
+  static const lifetime = Duration(hours: 24);
+
+  final String serverId;
+  final String serverName;
+  final DateTime fetched;
+  final bool lockReporting;
+  final bool blockMarkerSharing;
+  final bool blockShapeSharing;
+  final bool blockChat;
+
+  DateTime get expires => fetched.add(lifetime);
+  bool get live => DateTime.now().isBefore(expires);
+  bool get any => lockReporting || blockMarkerSharing || blockShapeSharing || blockChat;
+
+  Map<String, dynamic> toJson() => {
+        'serverId': serverId,
+        'serverName': serverName,
+        'fetched': fetched.millisecondsSinceEpoch,
+        'lockReporting': lockReporting,
+        'blockMarkerSharing': blockMarkerSharing,
+        'blockShapeSharing': blockShapeSharing,
+        'blockChat': blockChat,
+      };
+
+  factory ServerPolicy.fromJson(Map<String, dynamic> j) => ServerPolicy(
+        serverId: j['serverId'] as String? ?? '',
+        serverName: j['serverName'] as String? ?? '',
+        fetched: DateTime.fromMillisecondsSinceEpoch(j['fetched'] as int? ?? 0),
+        lockReporting: j['lockReporting'] as bool? ?? false,
+        blockMarkerSharing: j['blockMarkerSharing'] as bool? ?? false,
+        blockShapeSharing: j['blockShapeSharing'] as bool? ?? false,
+        blockChat: j['blockChat'] as bool? ?? false,
+      );
+}
+
 /// User preferences, persisted with SharedPreferences.
 class Settings extends ChangeNotifier {
   Settings(this._prefs);
@@ -214,6 +264,95 @@ class Settings extends ChangeNotifier {
   /// Contacts not heard from for this long are removed from the map.
   int get contactMaxAgeMin => _prefs.getInt('contactMaxAgeMin') ?? 30;
   set contactMaxAgeMin(int v) => _set('contactMaxAgeMin', v.clamp(1, 1440));
+
+  // ---- admin lock ---------------------------------------------------------
+
+  /// `salt:hash` of the passcode that guards the lock; empty when there is
+  /// no lock. This keeps a user from changing things by accident or on a
+  /// whim. It does not survive the app being reinstalled.
+  String get _adminHash => _prefs.getString('adminHash') ?? '';
+
+  bool get adminLocked => _adminHash.isNotEmpty;
+
+  static String _hashPasscode(String salt, String passcode) {
+    List<int> d = utf8.encode('$salt:$passcode');
+    for (var i = 0; i < 20000; i++) {
+      d = sha256.convert(d).bytes;
+    }
+    return base64Encode(d);
+  }
+
+  void setAdminPasscode(String passcode) {
+    final salt = const Uuid().v4();
+    _set('adminHash', '$salt:${_hashPasscode(salt, passcode)}');
+  }
+
+  bool checkAdminPasscode(String passcode) {
+    final parts = _adminHash.split(':');
+    return parts.length == 2 && _hashPasscode(parts[0], passcode) == parts[1];
+  }
+
+  /// Removes the passcode and every restriction with it.
+  void clearAdminLock() {
+    for (final k in const ['adminHash', 'lockReportingPref', 'blockMarkerSharingPref', 'blockShapeSharingPref', 'blockChatPref']) {
+      _prefs.remove(k);
+    }
+    notifyListeners();
+  }
+
+  bool _locked(String key) => adminLocked && (_prefs.getBool(key) ?? false);
+
+  List<ServerPolicy>? _policies;
+
+  List<ServerPolicy> get _allPolicies {
+    if (_policies != null) return _policies!;
+    try {
+      final raw = jsonDecode(_prefs.getString('serverPolicies') ?? '[]') as List<dynamic>;
+      return _policies = [for (final j in raw) ServerPolicy.fromJson(j as Map<String, dynamic>)];
+    } catch (_) {
+      return _policies = [];
+    }
+  }
+
+  /// Restrictions from TAK Servers that are still in force.
+  List<ServerPolicy> get serverPolicies => [
+        for (final p in _allPolicies)
+          if (p.live && p.any) p
+      ];
+
+  /// Records what a server asked for, replacing what it asked before. Null
+  /// means the server no longer asks for anything.
+  void setServerPolicy(String serverId, ServerPolicy? policy) {
+    final next = [
+      for (final p in _allPolicies)
+        if (p.serverId != serverId && p.live) p,
+      ?policy,
+    ];
+    _policies = next;
+    _set('serverPolicies', jsonEncode([for (final p in next) p.toJson()]));
+  }
+
+  /// The servers holding a restriction in force, for telling the user.
+  List<ServerPolicy> forcedBy(bool Function(ServerPolicy p) which) => serverPolicies.where(which).toList();
+
+  /// Whether the on-device switch for a restriction is on, whatever servers say.
+  bool ownLock(String name) => _locked('${name}Pref');
+
+  /// Position sharing and its intervals cannot be changed.
+  bool get lockReporting => _locked('lockReportingPref') || serverPolicies.any((p) => p.lockReporting);
+  set lockReporting(bool v) => _set('lockReportingPref', v);
+
+  /// Points stay on this device; they cannot be sent to others.
+  bool get blockMarkerSharing => _locked('blockMarkerSharingPref') || serverPolicies.any((p) => p.blockMarkerSharing);
+  set blockMarkerSharing(bool v) => _set('blockMarkerSharingPref', v);
+
+  /// Routes and shapes stay on this device.
+  bool get blockShapeSharing => _locked('blockShapeSharingPref') || serverPolicies.any((p) => p.blockShapeSharing);
+  set blockShapeSharing(bool v) => _set('blockShapeSharingPref', v);
+
+  /// Chat can be read but not sent.
+  bool get blockChat => _locked('blockChatPref') || serverPolicies.any((p) => p.blockChat);
+  set blockChat(bool v) => _set('blockChatPref', v);
 
   // ---- transports ---------------------------------------------------------
 

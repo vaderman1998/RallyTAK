@@ -8,6 +8,7 @@ import '../app_state.dart';
 import '../core/settings.dart';
 import '../core/tak/provisioning.dart';
 import '../core/tak/tak_connection.dart';
+import 'qr_actions.dart';
 import 'server_channels_screen.dart';
 
 void _toast(BuildContext context, String text) =>
@@ -50,7 +51,7 @@ class ServersScreen extends StatelessWidget {
               padding: EdgeInsets.all(24),
               child: Text(
                 'No servers yet. Import the data package your TAK Server admin gave you, '
-                'sign in with a username and password, or enter the details by hand.',
+                'scan a sign-in QR code, sign in with a username and password, or enter the details by hand.',
                 style: TextStyle(color: Colors.white60),
               ),
             ),
@@ -92,6 +93,12 @@ class ServersScreen extends StatelessWidget {
             title: const Text('Import data package'),
             subtitle: const Text('The .zip from your TAK Server admin (connection + certificates)'),
             onTap: () => _importPackage(context),
+          ),
+          ListTile(
+            leading: const Icon(Icons.qr_code_scanner),
+            title: const Text('Scan a sign-in QR code'),
+            subtitle: const Text('The same code ATAK scans to enroll'),
+            onTap: () => scanQrCode(context),
           ),
           ListTile(
             leading: const Icon(Icons.verified_user_outlined),
@@ -311,17 +318,31 @@ class _ServerEditScreenState extends State<ServerEditScreen> {
 }
 
 class EnrollScreen extends StatefulWidget {
-  const EnrollScreen({super.key});
+  const EnrollScreen({super.key, this.link});
+
+  /// From a scanned code: fills the form in and starts the sign-in.
+  final EnrollLink? link;
 
   @override
   State<EnrollScreen> createState() => _EnrollScreenState();
 }
 
 class _EnrollScreenState extends State<EnrollScreen> {
-  final _host = TextEditingController();
-  final _user = TextEditingController();
-  final _pass = TextEditingController();
-  final _enrollPort = TextEditingController(text: '8446');
+  late final _host = TextEditingController(text: widget.link?.host);
+  late final _user = TextEditingController(text: widget.link?.username);
+  late final _pass = TextEditingController(text: widget.link?.token);
+  late final _enrollPort = TextEditingController(text: '${widget.link?.port ?? 8446}');
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.link != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _go();
+      });
+    }
+  }
+
   final _streamPort = TextEditingController(text: '8089');
   final _caPw = TextEditingController(text: 'atakatak');
   String? _caPath;

@@ -190,13 +190,13 @@ Future<void> showItemSheet(BuildContext context, String uid, {void Function(doub
                         app.onEditShape?.call(uid);
                       },
                     ),
-                  if (!isContact && app.writableMissions.isNotEmpty)
+                  if (!isContact && app.writableMissions.isNotEmpty && app.canShareItem(e))
                     OutlinedButton.icon(
                       icon: const Icon(Icons.sync),
                       label: const Text('Add to mission'),
                       onPressed: () => _addToMission(context, app, uid),
                     ),
-                  if (!isContact && app.isOwnMarker(uid) && !app.isSharedMarker(uid))
+                  if (!isContact && app.isOwnMarker(uid) && !app.isSharedMarker(uid) && app.canShareItem(e))
                     OutlinedButton.icon(
                       icon: const Icon(Icons.share_outlined),
                       label: const Text('Share'),
@@ -205,7 +205,7 @@ Future<void> showItemSheet(BuildContext context, String uid, {void Function(doub
                         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Shared')));
                       },
                     ),
-                  if (!isContact && app.meshtastic.isConnected && app.isSharedMarker(uid))
+                  if (!isContact && app.meshtastic.isConnected && app.isSharedMarker(uid) && app.canShareItem(e))
                     OutlinedButton.icon(
                       icon: const Icon(Icons.settings_input_antenna),
                       label: const Text('Send over radio'),

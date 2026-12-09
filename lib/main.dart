@@ -6,6 +6,7 @@ import 'core/map/tile_store.dart';
 import 'core/settings.dart';
 import 'ui/chat_screen.dart';
 import 'ui/contacts_screen.dart';
+import 'ui/exit_dialog.dart';
 import 'ui/map_screen.dart';
 import 'ui/settings_screen.dart';
 
@@ -92,6 +93,18 @@ class HomeShellState extends State<HomeShell> {
   Widget build(BuildContext context) {
     final unread = context.select<AppState, int>((a) => a.totalUnread);
     final contactCount = context.select<AppState, int>((a) => a.contacts.length);
+    final canExit = context.read<AppState>().canExit;
+    return PopScope(
+      // The back button on the first screen asks before closing the app.
+      canPop: !canExit,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) confirmExit(context);
+      },
+      child: _shell(unread, contactCount),
+    );
+  }
+
+  Widget _shell(int unread, int contactCount) {
     return Scaffold(
       body: IndexedStack(
         index: _tab,

@@ -91,6 +91,8 @@ const List<GuideTopic> guideTopics = [
       'Go to Settings, then TAK servers. The ways to add one are listed under your servers.',
       'If your admin gave you a .zip file, choose "Import data package". The connection and certificates are set up '
           'for you.',
+      'If you were shown a QR code, choose "Scan a sign-in QR code" and point the camera at it. '
+          'This is the same code ATAK scans.',
       'If you were given a username and password, choose "Sign in with username and password". The server issues this '
           'device its own certificate.',
       'Otherwise choose "Add manually" and enter the address, port and certificate files.',
@@ -199,6 +201,29 @@ const List<GuideTopic> guideTopics = [
       'Tap "Report my position now" to send one straight away.',
     ],
     notes: ['Shorter intervals use more battery, and more airtime on a radio.'],
+  ),
+  GuideTopic(
+    Icons.lock_outline,
+    'Admin lock',
+    [
+      'Go to Settings, then Admin lock, and choose a passcode.',
+      'Switch on what to lock: the position reporting settings, sharing points, sharing routes and shapes, '
+          'or sending chat.',
+      'Hand the phone over. The locked parts cannot be changed without the passcode.',
+      'To change or remove the lock, open Admin lock again and enter the passcode.',
+    ],
+    intro: 'For whoever sets up phones for a group, to keep a large mesh to positions only or stop intervals '
+        'being shortened.',
+    notes: [
+      'A locked phone can still drop points and draw for its own map. They are just not sent.',
+      'The lock is kept on this phone. Removing and reinstalling the app clears it.',
+      'A QR code can set the same things: Settings, then "Scan a settings QR code". A code can only lock a '
+          'phone if it carries the admin passcode or the phone already has one, and a phone that has one asks '
+          'for it before a code may change its locks.',
+      'A TAK Server can set the same locks: its admin attaches a RallyTAK preference file to a device profile '
+          'that applies on connect. Locks from a server cannot be switched off on the phone, and lapse 24 hours '
+          'after the phone last heard from that server.',
+    ],
   ),
 ];
 

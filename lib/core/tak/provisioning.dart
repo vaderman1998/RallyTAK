@@ -108,6 +108,38 @@ Future<List<ServerConfig>> importDataPackage(String zipPath) async {
 // Certificate enrollment
 // ---------------------------------------------------------------------------
 
+/// What an ATAK enrollment QR code holds:
+/// `tak://com.atakmap.app/enroll?host=<host>&username=<user>&token=<code>`.
+/// The token is used as the password for [enrollWithServer].
+class EnrollLink {
+  EnrollLink(this.host, this.username, this.token, {this.port});
+  final String host;
+  final String username;
+  final String token;
+
+  /// Set only when the code gives the host as `host:port`.
+  final int? port;
+
+  /// Returns null when [text] is not an enrollment link.
+  static EnrollLink? parse(String text) {
+    final uri = Uri.tryParse(text.trim());
+    if (uri == null || uri.scheme.toLowerCase() != 'tak') return null;
+    if (!uri.path.toLowerCase().startsWith('/enroll')) return null;
+    final q = {for (final e in uri.queryParameters.entries) e.key.toLowerCase(): e.value.trim()};
+    var host = q['host'] ?? '';
+    final username = q['username'] ?? '';
+    final token = q['token'] ?? '';
+    if (host.isEmpty || username.isEmpty || token.isEmpty) return null;
+    int? port;
+    final colon = host.lastIndexOf(':');
+    if (colon > 0 && host.indexOf(':') == colon) {
+      port = int.tryParse(host.substring(colon + 1));
+      if (port != null) host = host.substring(0, colon);
+    }
+    return EnrollLink(host, username, token, port: port);
+  }
+}
+
 class _KeyAndCsr {
   _KeyAndCsr(this.keyPem, this.csrPem);
   final String keyPem;
@@ -205,7 +237,7 @@ Future<ServerConfig> enrollWithServer({
     // 3. Have the server sign it.
     final signed = await call(
       'POST',
-      '$base/signClient/v2?clientUid=${Uri.encodeQueryComponent(clientUid)}&version=RallyTAK-0.22.0',
+      '$base/signClient/v2?clientUid=${Uri.encodeQueryComponent(clientUid)}&version=RallyTAK-0.27.1',
       body: _pemBody(generated.csrPem),
     );
 

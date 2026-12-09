@@ -24,6 +24,7 @@ import 'core/meshtastic/meshtastic_service.dart';
 import 'core/package_record.dart';
 import 'core/settings.dart';
 import 'core/tak/data_package.dart';
+import 'core/tak/device_profile.dart';
 import 'core/tak/mesh_sa.dart';
 import 'core/tak/missions.dart';
 import 'core/tak/package_client.dart';
@@ -199,6 +200,34 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// Whether this platform lets an app close itself. An iPhone does not.
+  bool get canExit => Platform.isAndroid;
+
+  /// Stops everything and closes the app, so nothing carries on in the
+  /// background.
+  Future<void> exitApp() async {
+    _ticker?.cancel();
+    // Ending the position stream is what removes the background notification.
+    await _gpsSub?.cancel().catchError((_) {});
+    _gpsSub = null;
+    await _compassSub?.cancel().catchError((_) {});
+    for (final c in connections.values) {
+      c.stop();
+    }
+    try {
+      await Future.wait<void>([
+        Future<void>.sync(meshSa.stop),
+        Future<void>.sync(meshtastic.disconnect),
+        Future<void>.sync(beartooth.disconnect),
+      ]).timeout(const Duration(seconds: 3));
+    } catch (_) {}
+    try {
+      await _platform.invokeMethod('exitApp');
+    } catch (_) {
+      await SystemNavigator.pop();
+    }
+  }
+
   @override
   void dispose() {
     _ticker?.cancel();
@@ -264,7 +293,7 @@ class AppState extends ChangeNotifier {
               foregroundNotificationConfig: background
                   ? const ForegroundNotificationConfig(
                       notificationTitle: 'RallyTAK is running',
-                      notificationText: 'Following your position and staying connected',
+                      notificationText: 'Staying connected. Tap to return to the app.',
                       notificationChannelName: 'Running in the background',
                       notificationIcon: AndroidResource(name: 'ic_stat_tandem', defType: 'drawable'),
                       enableWakeLock: true,
@@ -282,7 +311,22 @@ class AppState extends ChangeNotifier {
                   pauseLocationUpdatesAutomatically: false,
                 )
               : const LocationSettings(accuracy: LocationAccuracy.best);
+      var shown = false;
+      void showRunning() {
+        if (!background || !Platform.isAndroid || _gpsSub == null) return;
+        // Our own notification, which opens the app when tapped, in place of
+        // the location plugin's, which Android hides behind a stand-in.
+        _platform.invokeMethod('showRunningNotification', {
+          'title': 'RallyTAK is running',
+          'text': 'Staying connected. Tap to return to the app.',
+        }).catchError((_) => null);
+      }
+
       _gpsSub = Geolocator.getPositionStream(locationSettings: ls).listen((pos) {
+        if (!shown) {
+          shown = true;
+          showRunning();
+        }
         final first = fix == null;
         fix = pos;
         _advanceRoute();
@@ -292,6 +336,12 @@ class AppState extends ChangeNotifier {
       }, onError: (Object e) {
         locationError = 'Location unavailable';
         notifyListeners();
+      });
+      // The plugin's service takes a moment to start; replace its
+      // notification once it has, without waiting for a first position.
+      final started = _gpsSub;
+      Future<void>.delayed(const Duration(seconds: 2), () {
+        if (identical(started, _gpsSub)) showRunning();
       });
     } catch (e) {
       locationError = 'Location unavailable: $e';
@@ -352,6 +402,7 @@ class AppState extends ChangeNotifier {
         if (s.tls) {
           unawaited(refreshServerGroups(s.id));
           unawaited(_syncSubscribedMissions(s.id));
+          unawaited(refreshServerPolicy(s.id));
         }
       };
       c.state.addListener(notifyListeners);
@@ -591,6 +642,7 @@ class AppState extends ChangeNotifier {
     final conn = connections[serverId];
     final sub = missionSub(serverId, mission);
     if (e == null) return 'that item is no longer on the map';
+    if (!canShareItem(e)) return sharingBlockedText;
     if (conn == null || !conn.isConnected) return 'server not connected';
     if (sub == null || !sub.canWrite) return 'you cannot add to this mission';
     final addressed = CotEvent(
@@ -684,6 +736,63 @@ class AppState extends ChangeNotifier {
         _scheduleMissionSync(id, notice.mission);
       }
     }
+  }
+
+  // ---- server policy ------------------------------------------------------
+
+  final Map<String, DateTime> _policyAsked = {};
+
+  /// Asks a server for its device profile and applies what it says about
+  /// RallyTAK: intervals to use, and what to lock. A lock lasts 24 hours from
+  /// the server's last answer, so this is asked again on every connect and
+  /// hourly while connected. When the server cannot be asked, what it said
+  /// last stands until it lapses.
+  Future<void> refreshServerPolicy(String serverId) async {
+    final config = connections[serverId]?.config;
+    if (config == null || !config.tls) return;
+    _policyAsked[serverId] = DateTime.now();
+    final DeviceProfile? profile;
+    try {
+      profile = await DeviceProfile.fetch(config, settings.uid);
+    } catch (_) {
+      return;
+    }
+    if (profile == null) {
+      if (settings.serverPolicies.any((p) => p.serverId == serverId)) {
+        settings.setServerPolicy(serverId, null);
+        notice.value = '${config.name} lifted its restrictions on this device';
+      }
+      return;
+    }
+    final had = settings.serverPolicies.any((p) => p.serverId == serverId);
+    // Values first: once reporting is locked they are the ones that stay.
+    final share = profile.broadcastPosition;
+    if (share != null && share != settings.broadcastPosition) settings.broadcastPosition = share;
+    profile.intervals.forEach((key, v) {
+      switch (key) {
+        case 'serverIntervalSec' when settings.serverIntervalSec != v:
+          settings.serverIntervalSec = v;
+        case 'meshSaIntervalSec' when settings.meshSaIntervalSec != v:
+          settings.meshSaIntervalSec = v;
+        case 'meshtasticIntervalSec' when settings.meshtasticIntervalSec != v:
+          settings.meshtasticIntervalSec = v;
+        case 'staleSec' when settings.staleSec != v:
+          settings.staleSec = v;
+        case 'gpsIntervalSec' when settings.gpsIntervalSec != v:
+          settings.gpsIntervalSec = v;
+      }
+    });
+    final policy = ServerPolicy(
+      serverId: serverId,
+      serverName: config.name,
+      fetched: DateTime.now(),
+      lockReporting: profile.lockReporting,
+      blockMarkerSharing: profile.blockMarkerSharing,
+      blockShapeSharing: profile.blockShapeSharing,
+      blockChat: profile.blockChat,
+    );
+    settings.setServerPolicy(serverId, policy);
+    if (policy.any && !had) notice.value = '${config.name} has set restrictions on this device';
   }
 
   // ---- server channels ----------------------------------------------------
@@ -781,6 +890,12 @@ class AppState extends ChangeNotifier {
 
   void _tick() {
     final now = DateTime.now();
+    for (final c in connections.values) {
+      final asked = _policyAsked[c.config.id];
+      if (c.isConnected && asked != null && now.difference(asked).inMinutes >= 60) {
+        unawaited(refreshServerPolicy(c.config.id));
+      }
+    }
     if (now.difference(_lastServerSa).inSeconds >= settings.serverIntervalSec) {
       final sa = _selfSa(_staleFor(settings.serverIntervalSec));
       if (sa != null && connections.isNotEmpty) {
@@ -1121,6 +1236,7 @@ class AppState extends ChangeNotifier {
   /// Returns a warning when it could not go out on any link (it is still
   /// shown locally).
   Future<String?> sendChat(String text, {String toUid = allChatRooms, String? toCallsign}) async {
+    if (settings.blockChat) return chatBlockedText;
     switch (kindOf(toUid)) {
       case ChatKind.team:
         return _sendToMembers(text: text, id: toUid, name: toUid, parent: teamGroupsParent, members: roomMembers(toUid));
@@ -1220,6 +1336,7 @@ class AppState extends ChangeNotifier {
     String? deleteChild,
     bool show = true,
   }) async {
+    if (settings.blockChat) return chatBlockedText;
     final to = recipients ?? members;
     final local = <String, ({String host, int port, bool udp})>{};
     final viaServer = <String>[];
@@ -1325,6 +1442,14 @@ class AppState extends ChangeNotifier {
 
   // ---- markers ------------------------------------------------------------
 
+  static const chatBlockedText = 'Sending chat is switched off on this device by its administrator';
+  static const sharingBlockedText = 'Sharing this is switched off on this device by its administrator';
+
+  /// Whether the admin lock lets this kind of map item be sent to others.
+  bool get canSharePoints => !settings.blockMarkerSharing;
+  bool get canShareShapes => !settings.blockShapeSharing;
+  bool canShareItem(CotEvent e) => MapShape.fromEvent(e) != null ? canShareShapes : canSharePoints;
+
   void _broadcast(CotEvent e) {
     for (final c in connections.values) {
       c.send(e);
@@ -1342,6 +1467,7 @@ class AppState extends ChangeNotifier {
     final e = markers[uid];
     if (e == null) return 'the marker is gone';
     if (!isSharedMarker(uid)) return 'this point is on your map only; share it first';
+    if (!canShareItem(e)) return sharingBlockedText;
     return meshtastic.sendCot(e);
   }
 
@@ -1369,10 +1495,17 @@ class AppState extends ChangeNotifier {
       creatorUid: settings.uid,
       creatorCallsign: settings.callsign,
     ));
+    // One that others already have keeps its old form for them when sharing
+    // has since been switched off here.
+    final keepLocal = !canShareShapes && (uid == null || !isSharedMarker(uid));
     markers[e.uid] = e;
     _ownMarkers.add(e.uid);
     _saveMarkers();
-    _broadcast(e);
+    if (canShareShapes) {
+      _broadcast(e);
+    } else if (keepLocal && isSharedMarker(e.uid)) {
+      settings.unsharedMarkers = [...settings.unsharedMarkers, e.uid];
+    }
     notifyListeners();
     return e;
   }
@@ -1403,7 +1536,7 @@ class AppState extends ChangeNotifier {
     markers[e.uid] = e;
     _ownMarkers.add(e.uid);
     _saveMarkers();
-    if (share) {
+    if (share && canSharePoints) {
       _broadcast(e);
     } else {
       settings.unsharedMarkers = [...settings.unsharedMarkers, e.uid];
@@ -1419,7 +1552,7 @@ class AppState extends ChangeNotifier {
   /// Sends a point that was dropped for my own map only.
   void shareMarker(String uid) {
     final e = markers[uid];
-    if (e == null || isSharedMarker(uid)) return;
+    if (e == null || isSharedMarker(uid) || !canShareItem(e)) return;
     settings.unsharedMarkers = settings.unsharedMarkers.where((u) => u != uid).toList();
     _broadcast(e);
     notifyListeners();
@@ -1761,6 +1894,7 @@ class AppState extends ChangeNotifier {
   /// Uploads a package to a server and offers it to contacts there. Returns
   /// a reason when it could not be sent, or null on success.
   Future<String?> sendPackage(PackageRecord r, String serverId, List<String> contactUids) async {
+    if (!canSharePoints || !canShareShapes) return sharingBlockedText;
     final conn = connections[serverId];
     if (conn == null || !conn.isConnected) return 'That server is not connected';
     if (!conn.config.tls) return 'Sending packages needs an encrypted (TLS) server connection';
@@ -1829,6 +1963,7 @@ class AppState extends ChangeNotifier {
   /// Posts a package on a server for everyone there to fetch. Returns a
   /// reason when it could not be posted, or null on success.
   Future<String?> postPackage(PackageRecord r, String serverId) async {
+    if (!canSharePoints || !canShareShapes) return sharingBlockedText;
     final conn = connections[serverId];
     if (conn == null) return 'That server is not connected';
     try {
