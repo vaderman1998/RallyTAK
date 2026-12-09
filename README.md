@@ -10,7 +10,10 @@ It speaks the Cursor-on-Target (TAK) format, so it works alongside ATAK, WinTAK 
 - [First steps](#first-steps)
 - [Using the app](#using-the-app)
 - [Connecting](#connecting)
-- [Sending preferences to the app](#sending-preferences-to-the-app)
+- [Admin lock: sending preferences to the app](#admin-lock-sending-preferences-to-the-app)
+  - [On the phone](#1-admin-lock-on-the-phone)
+  - [From a QR code](#2-admin-lock-from-a-qr-code)
+  - [From a TAK server](#3-admin-lock-from-a-tak-server)
 - [Preference reference](#preference-reference)
 - [Building from source](#building-from-source)
 
@@ -128,15 +131,15 @@ Join the same WiFi network as the others and turn on **Settings → Network mesh
 
 Close the Beartooth app first, since the radio talks to one app at a time. Then go to **Settings → Beartooth radio** and pick your radio.
 
-## Sending preferences to the app
+## Admin lock: sending preferences to the app
 
 An administrator can set intervals and lock down what a phone may do. There are three ways to deliver that, and they can be combined.
 
 | Method | Reaches | Can the user undo it? |
 |---|---|---|
-| [On the phone](#1-on-the-phone-admin-lock) | One phone, set up by hand | Only with the admin passcode |
-| [QR code](#2-qr-code) | Any phone that scans it | Only with the admin passcode |
-| [TAK server](#3-tak-server-device-profile) | Every phone that connects to the server | No. It lapses 24 hours after the phone last heard from the server |
+| [On the phone](#1-admin-lock-on-the-phone) | One phone, set up by hand | Only with the admin passcode |
+| [QR code](#2-admin-lock-from-a-qr-code) | Any phone that scans it | Only with the admin passcode |
+| [TAK server](#3-admin-lock-from-a-tak-server) | Every phone that connects to the server | No. It lapses 24 hours after the phone last heard from the server |
 
 ### What can be locked
 
@@ -155,7 +158,7 @@ With either kind of sharing stopped, the phone also cannot send or post data pac
 - **The locks are enforced by the app.** Removing and reinstalling the app clears an on-phone or QR lock. They stop casual changes, not a determined user.
 - **A server can only lock phones that connect to it.** A phone that is only ever on a radio or WiFi mesh never receives a server's settings.
 
-### 1. On the phone (Admin lock)
+### 1. Admin lock on the phone
 
 1. Set the intervals the way you want them.
 2. Go to **Settings → Admin lock** and choose a passcode of at least 4 characters.
@@ -164,7 +167,7 @@ With either kind of sharing stopped, the phone also cannot send or post data pac
 
 To change or remove the lock, open **Admin lock** again and enter the passcode. Keep a note of it: without it the only way out is to reinstall the app.
 
-### 2. QR code
+### 2. Admin lock from a QR code
 
 On the phone, go to **Settings → Scan a settings QR code**. The scanner under TAK servers accepts the same codes. The phone lists what the code will change and asks before applying it.
 
@@ -197,7 +200,7 @@ Paste the link into any QR code generator to make the code.
 - A code cannot override a lock set by a server.
 - Anyone who decodes the QR code can read the passcode in it. Do not leave a locking code where the locked users can photograph it.
 
-### 3. TAK server (device profile)
+### 3. Admin lock from a TAK server
 
 RallyTAK asks each TLS server for its connection-time device profile every time it connects, and once an hour while connected. Whatever the profile says about RallyTAK is applied.
 
