@@ -9,7 +9,7 @@ const String allChatRooms = 'All Chat Rooms';
 
 /// App identity reported in `<takv>`.
 const String takvPlatform = 'RallyTAK';
-const String takvVersion = '0.27.1';
+const String takvVersion = '0.27.2';
 
 String _e(String s) => CotEvent.escape(s);
 
