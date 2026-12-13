@@ -86,15 +86,22 @@ class PackageImport {
   int maps = 0;
   int servers = 0;
   int files = 0;
+
+  /// Pictures laid over the map, from KML ground overlays.
+  int overlays = 0;
   final List<String> problems = [];
   PackageRecord? record;
 
-  bool get nothing => mapItems + maps + servers + files == 0;
+  /// Somewhere to look to see what was brought in.
+  ({double lat, double lon})? at;
+
+  bool get nothing => mapItems + maps + servers + files + overlays == 0;
 
   String get summary {
     String n(int count, String one, String many) => '$count ${count == 1 ? one : many}';
     final parts = [
       if (mapItems > 0) n(mapItems, 'map item', 'map items'),
+      if (overlays > 0) n(overlays, 'image overlay', 'image overlays'),
       if (maps > 0) n(maps, 'map', 'maps'),
       if (servers > 0) n(servers, 'server connection', 'server connections'),
       if (files > 0) n(files, 'other file', 'other files'),

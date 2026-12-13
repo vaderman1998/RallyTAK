@@ -43,10 +43,29 @@ The same guide is built into the app under **Settings → About → How to use R
 
 ### The map
 
-The buttons down the side of the map are, from the top: maps and offline areas, centre on my position, north up or heading up, add a point, draw a route or shape, and zoom in and out. In landscape they form two columns.
+The buttons down the side of the map are, from the top: maps and offline areas, centre on my position, north up or heading up, add a point, draw a route or shape, select items to send together, and zoom in and out. In landscape they form two columns.
 
 - Tap the centre button to jump to your position and follow it. Dragging the map stops following.
 - Tap anything on the map to open its details.
+
+The bar along the bottom has five tabs: **Map**, **Team**, **Chat**, **More** and **Settings**. **More** holds what is used most after the first three: Channels, Data Sync, TAK servers, Data packages, importing a file, and maps and image overlays.
+
+### Sending several items at once
+
+1. Tap **Select items to send together** on the map.
+2. Tap each marker, route or shape to pick it, or tap the loop button and draw a loop around a group. Another button picks everything in view.
+3. Tap **Send** and choose **Send to everyone**, **Send to chosen contacts** or **Make a data package**.
+
+Sending to chosen contacts works for people heard through a TAK server or on the local network. Someone heard only by radio cannot be singled out.
+
+### KML, KMZ and image overlays
+
+**More → Import a file** takes a `.kml` or `.kmz` file (and data packages).
+
+- **Points, lines and areas** appear on the map as items of yours that nobody else has been sent. Share them like any other item.
+- **Ground overlays** (pictures laid over the map, such as a site plan) appear as image overlays. Switch each one on or off from the layers button on the map. **More → Maps and image overlays** sets how see-through each one is and removes it.
+
+A KML or KMZ file inside a data package or a Data Sync mission is handled the same way. Importing the same file again replaces what it brought in the first time. An overlay whose picture is on the web, not inside the file, is not brought in; a KMZ carries its pictures with it. At most 2000 items are taken from one file and very long lines are simplified.
 
 ### Points
 
@@ -88,7 +107,7 @@ The back button on the main screen, and **Exit RallyTAK** at the bottom of Setti
 
 ### TAK server
 
-Go to **Settings → TAK servers**. There are four ways to add one:
+Go to **More → TAK servers** (also under Settings). There are four ways to add one:
 
 | Method | When to use it |
 |---|---|
@@ -103,17 +122,28 @@ The enrollment QR code is the same one ATAK scans:
 tak://com.atakmap.app/enroll?host=<host>&username=<user>&token=<code>
 ```
 
-If the server uses a private certificate authority, the scan lands on the sign-in form with an error. Add the truststore under **Advanced** and sign in again.
+#### Servers this phone cannot verify
 
-Tap a connected server and then **Channels** to choose which of your server groups are switched on.
+Many TAK servers use a certificate they signed themselves, or one from a private authority. The phone has no way to check such a certificate, so RallyTAK asks instead of failing:
+
+- **At sign-in**, a prompt shows who the certificate was issued to, who issued it, when it expires and its SHA-256 fingerprint. Choose **Trust and sign in** to continue. Your password is not sent until you do.
+- **For a server already in the list** that says it could not be verified, tap **Review the certificate** under it.
+
+Only that exact certificate is trusted. If the server ever shows a different one, the connection stops and you are asked again. After sign-in the connection is also checked against the certificate authority the server hands out. To undo the choice, open the server and tap **Forget**.
+
+This replaces switching on **Accept any server certificate**, which trusts whatever answers. If you have the server's truststore, adding it under **Advanced** is still the strongest option.
+
+#### Channels
+
+**More → Channels** lists your server groups for every connected server, with a switch for each and **All on** / **All off**.
 
 ### Data Sync missions
 
-**Settings → Data Sync** lists the missions on each connected server. Open one and tap **Subscribe** to keep its markers, files and log up to date on this device.
+**More → Data Sync** lists the missions on each connected server. Open one and tap **Subscribe** to keep its markers, files and log up to date on this device.
 
 ### Data packages
 
-**Settings → Data packages** imports, makes and sends packages of map items and files. Server settings inside a package are only used when you import the file yourself or fetch it from your own server, never from a package someone sent you.
+**More → Data packages** imports, makes and sends packages of map items and files. Server settings inside a package are only used when you import the file yourself or fetch it from your own server, never from a package someone sent you.
 
 ### Network mesh (no server)
 

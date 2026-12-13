@@ -8,6 +8,7 @@ import 'ui/chat_screen.dart';
 import 'ui/contacts_screen.dart';
 import 'ui/exit_dialog.dart';
 import 'ui/map_screen.dart';
+import 'ui/more_screen.dart';
 import 'ui/settings_screen.dart';
 
 Future<void> main() async {
@@ -112,6 +113,7 @@ class HomeShellState extends State<HomeShell> {
           MapScreen(key: _mapKey),
           ContactsScreen(onShowOnMap: showOnMap),
           const ChatScreen(),
+          const MoreScreen(),
           const SettingsScreen(),
         ],
       ),
@@ -136,6 +138,7 @@ class HomeShellState extends State<HomeShell> {
             selectedIcon: const Icon(Icons.chat),
             label: 'Chat',
           ),
+          const NavigationDestination(icon: Icon(Icons.apps_outlined), selectedIcon: Icon(Icons.apps), label: 'More'),
           const NavigationDestination(
               icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings), label: 'Settings'),
         ],

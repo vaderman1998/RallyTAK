@@ -92,7 +92,58 @@ class TileStore {
     }
   }
 
+  // Tiles fetched but not yet written to the cache file. Writing each one
+  // as it arrives makes every other tile wait its turn at the database
+  // while the map is being dragged, so they are written together shortly
+  // afterwards and served from here until then.
+  final Map<String, Map<int, Uint8List>> _unsaved = {};
+  final Map<String, MapSource> _unsavedSources = {};
+  Timer? _saveTimer;
+
+  static int _tileKey(int z, int x, int y) => (z << 50) | (x << 25) | y;
+
+  void _queueWrite(MapSource s, int z, int x, int y, Uint8List data) {
+    (_unsaved[s.id] ??= {})[_tileKey(z, x, y)] = data;
+    _unsavedSources[s.id] = s;
+    _saveTimer ??= Timer(const Duration(milliseconds: 400), _saveQueued);
+  }
+
+  Future<void> _saveQueued() async {
+    _saveTimer = null;
+    for (final id in _unsaved.keys.toList()) {
+      final s = _unsavedSources[id];
+      final tiles = Map.of(_unsaved[id] ?? const <int, Uint8List>{});
+      if (s == null || tiles.isEmpty) continue;
+      try {
+        final batch = (await _db(s)).batch();
+        tiles.forEach((key, data) {
+          final z = key >> 50, x = (key >> 25) & 0x1FFFFFF, y = key & 0x1FFFFFF;
+          batch.rawInsert(
+              'INSERT OR REPLACE INTO tiles (zoom_level, tile_column, tile_row, tile_data) VALUES (?, ?, ?, ?)',
+              [z, x, _tmsRow(z, y), data]);
+        });
+        await batch.commit(noResult: true);
+      } catch (_) {
+        // The tiles stay viewable this session; they are fetched again later.
+      }
+      // Only what was written goes; tiles that arrived meanwhile wait for the next round.
+      final left = _unsaved[id];
+      if (left != null) {
+        tiles.forEach((key, data) {
+          if (identical(left[key], data)) left.remove(key);
+        });
+        if (left.isEmpty) {
+          _unsaved.remove(id);
+          _unsavedSources.remove(id);
+        }
+      }
+    }
+    if (_unsaved.isNotEmpty) _saveTimer ??= Timer(const Duration(milliseconds: 400), _saveQueued);
+  }
+
   Future<Uint8List?> read(MapSource s, int z, int x, int y) async {
+    final waiting = _unsaved[s.id]?[_tileKey(z, x, y)];
+    if (waiting != null) return waiting;
     try {
       final q = _lookup(s, z, x, y);
       if (q == null) return null;
@@ -106,6 +157,7 @@ class TileStore {
   }
 
   Future<bool> has(MapSource s, int z, int x, int y) async {
+    if (_unsaved[s.id]?.containsKey(_tileKey(z, x, y)) ?? false) return true;
     try {
       final db = await _db(s);
       final rows = await db.rawQuery(
@@ -115,13 +167,6 @@ class TileStore {
     } catch (_) {
       return false;
     }
-  }
-
-  Future<void> _write(MapSource s, int z, int x, int y, Uint8List data) async {
-    final db = await _db(s);
-    await db.rawInsert(
-        'INSERT OR REPLACE INTO tiles (zoom_level, tile_column, tile_row, tile_data) VALUES (?, ?, ?, ?)',
-        [z, x, _tmsRow(z, y), data]);
   }
 
   /// Returns the tile from local storage, falling back to the network for
@@ -141,7 +186,7 @@ class TileStore {
       final type = res.headers['content-type'] ?? '';
       // WMS servers report errors as XML with a 200 status.
       if (type.contains('xml') || type.contains('html') || type.contains('json')) return null;
-      await _write(s, z, x, y, res.bodyBytes);
+      _queueWrite(s, z, x, y, res.bodyBytes);
       return res.bodyBytes;
     } catch (_) {
       return null;
@@ -164,6 +209,8 @@ class TileStore {
   }
 
   Future<void> close(MapSource s) async {
+    _unsaved.remove(s.id);
+    _unsavedSources.remove(s.id);
     final db = _dbs.remove(s.id);
     if (db != null) await (await db).close();
   }

@@ -243,6 +243,55 @@ class _MapsScreenState extends State<MapsScreen> {
             const SectionHeader('Added by you'),
             for (final s in app.customSources) tile(s),
           ],
+          if (app.imageOverlays.isNotEmpty) ...[
+            const SectionHeader('Image overlays'),
+            for (final o in app.imageOverlays)
+              ListTile(
+                leading: IconButton(
+                  icon: const Icon(Icons.center_focus_strong_outlined),
+                  tooltip: 'Show on map',
+                  onPressed: () {
+                    app.setImageOverlayVisible(o.id, true);
+                    Navigator.of(context).popUntil((route) => route.isFirst);
+                    app.onShowOnMap?.call(o.centre.lat, o.centre.lon);
+                  },
+                ),
+                title: Text(o.name),
+                subtitle: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (o.from.isNotEmpty) Text('From ${o.from}'),
+                    Row(
+                      children: [
+                        const Text('See-through'),
+                        Expanded(
+                          child: Slider(
+                            min: 0.1,
+                            max: 1,
+                            divisions: 9,
+                            value: o.opacity.clamp(0.1, 1.0),
+                            onChanged: o.visible ? (v) => app.setImageOverlayOpacity(o.id, v) : null,
+                          ),
+                        ),
+                        const Text('Solid'),
+                      ],
+                    ),
+                  ],
+                ),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Switch(value: o.visible, onChanged: (on) => app.setImageOverlayVisible(o.id, on)),
+                    IconButton(
+                      icon: const Icon(Icons.delete_outline),
+                      tooltip: 'Remove',
+                      onPressed: () => app.deleteImageOverlay(o.id),
+                    ),
+                  ],
+                ),
+              ),
+          ],
           const SectionHeader('Add'),
           ListTile(
             leading: const Icon(Icons.file_open_outlined),

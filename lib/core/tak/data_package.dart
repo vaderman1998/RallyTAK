@@ -27,6 +27,9 @@ enum PackageItemKind {
   /// Another package inside this one.
   package,
 
+  /// A KML or KMZ file: points, lines, areas and pictures laid over the map.
+  kml,
+
   /// Anything else: kept with the package, not imported anywhere.
   file,
 }
@@ -63,6 +66,7 @@ class PackageItem {
     if (bytes.length > 3 && bytes[0] == 0x50 && bytes[1] == 0x4B && (ext == 'zip' || ext == 'dpk')) {
       return PackageItemKind.package;
     }
+    if (ext == 'kml' || ext == 'kmz') return PackageItemKind.kml;
     if (ext == 'pref') return PackageItemKind.serverSettings;
     if (ext == 'p12' || ext == 'pem' || ext == 'crt') return PackageItemKind.certificate;
     if (ext == 'cot' || ext == 'xml') {

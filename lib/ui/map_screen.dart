@@ -1,4 +1,6 @@
+import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
@@ -16,6 +18,7 @@ import '../core/tak/tak_connection.dart';
 import 'item_sheet.dart';
 import 'layers_sheet.dart';
 import 'mil_symbol.dart';
+import 'select_send.dart';
 
 /// Colour for a MIL-STD-2525 affiliation letter.
 Color affiliationColor(String a) {
@@ -56,6 +59,130 @@ class MapScreenState extends State<MapScreen> {
   /// The next tap on the map places a new point.
   bool _placing = false;
   DateTime _pointTapped = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// The map items picked to send together; null when not picking.
+  Set<String>? _selected;
+
+  /// While true, a finger drawn across the map circles items to pick
+  /// instead of moving the map.
+  bool _lasso = false;
+  final List<Offset> _lassoPath = [];
+
+  /// A tap on a map item: picks it while selecting, otherwise opens it.
+  void _tapItem(String uid) {
+    final picked = _selected;
+    if (_draft != null) return;
+    if (picked == null) {
+      showItemSheet(context, uid);
+      return;
+    }
+    setState(() => picked.contains(uid) ? picked.remove(uid) : picked.add(uid));
+  }
+
+  void _toggleSelecting() {
+    if (_draft != null) return;
+    setState(() {
+      _placing = false;
+      _lasso = false;
+      _lassoPath.clear();
+      _selected = _selected == null ? <String>{} : null;
+    });
+  }
+
+  /// Picks every item inside the loop just drawn.
+  void _finishLasso() {
+    final picked = _selected;
+    if (picked != null && _lassoPath.length >= 3) {
+      final camera = _map.camera;
+      for (final m in _app.markers.values) {
+        final at = camera.latLngToScreenOffset(LatLng(m.lat, m.lon));
+        if (_inside(at, _lassoPath)) picked.add(m.uid);
+      }
+    }
+    setState(() {
+      _lasso = false;
+      _lassoPath.clear();
+    });
+  }
+
+  static bool _inside(Offset p, List<Offset> loop) {
+    var inside = false;
+    for (var i = 0, j = loop.length - 1; i < loop.length; j = i++) {
+      final a = loop[i], b = loop[j];
+      if ((a.dy > p.dy) != (b.dy > p.dy) && p.dx < (b.dx - a.dx) * (p.dy - a.dy) / (b.dy - a.dy) + a.dx) {
+        inside = !inside;
+      }
+    }
+    return inside;
+  }
+
+  void _selectInView() {
+    final picked = _selected;
+    if (picked == null) return;
+    final bounds = _map.camera.visibleBounds;
+    setState(() {
+      for (final m in _app.markers.values) {
+        if (bounds.contains(LatLng(m.lat, m.lon))) picked.add(m.uid);
+      }
+    });
+  }
+
+  Future<void> _sendSelection() async {
+    final picked = _selected;
+    if (picked == null || picked.isEmpty) return;
+    final done = await showSelectionActions(context, picked);
+    if (done && mounted) setState(() => _selected = null);
+  }
+
+  /// Controls while map items are being picked.
+  Widget _selectionBar(Set<String> picked) {
+    // Items deleted meanwhile, by me or by whoever shared them, drop out.
+    picked.removeWhere((uid) => !_app.markers.containsKey(uid));
+    return Material(
+      color: const Color(0xF212161A),
+      borderRadius: BorderRadius.circular(10),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '${picked.length} selected',
+                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+                  ),
+                  Text(
+                    _lasso ? 'Draw a loop around the items' : 'Tap items to pick them',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white70, fontSize: 12),
+                  ),
+                ],
+              ),
+            ),
+            IconButton(
+              icon: Icon(Icons.gesture, color: _lasso ? Theme.of(context).colorScheme.primary : null),
+              tooltip: 'Draw around items',
+              onPressed: () => setState(() {
+                _lasso = !_lasso;
+                _lassoPath.clear();
+              }),
+            ),
+            IconButton(
+              icon: const Icon(Icons.select_all),
+              tooltip: 'Pick everything in view',
+              onPressed: _selectInView,
+            ),
+            IconButton(icon: const Icon(Icons.close), tooltip: 'Stop selecting', onPressed: _toggleSelecting),
+            FilledButton(onPressed: picked.isEmpty ? null : _sendSelection, child: const Text('Send')),
+          ],
+        ),
+      ),
+    );
+  }
 
   @override
   void initState() {
@@ -132,6 +259,7 @@ class MapScreenState extends State<MapScreen> {
     final nav = app.navTarget;
     final self = fix == null ? null : LatLng(fix.latitude, fix.longitude);
     final draft = _draft;
+    final picked = _selected;
     final shapes = [
       for (final m in app.markers.values)
         // The one being edited is shown as the draft instead.
@@ -158,6 +286,7 @@ class MapScreenState extends State<MapScreen> {
             onTap: (_, point) {
               // A tap that picked up a point must not also count as a tap on the map.
               if (DateTime.now().difference(_pointTapped) < const Duration(milliseconds: 150)) return;
+              if (_selected != null) return;
               if (_placing) {
                 setState(() => _placing = false);
                 _showDropSheet(point);
@@ -166,7 +295,7 @@ class MapScreenState extends State<MapScreen> {
               if (_draft != null) setState(() => _draft!.add(point));
             },
             onLongPress: (_, point) {
-              if (_draft == null) _showDropSheet(point);
+              if (_draft == null && _selected == null) _showDropSheet(point);
             },
             onPositionChanged: (camera, hasGesture) {
               if (hasGesture && _follow) setState(() => _follow = false);
@@ -177,6 +306,27 @@ class MapScreenState extends State<MapScreen> {
             _tiles(app.tiles, base),
             for (final o in app.overlays)
               if (o.id != base.id) _tiles(app.tiles, o),
+            if (app.imageOverlays.any((o) => o.visible))
+              OverlayImageLayer(
+                overlayImages: [
+                  for (final o in app.imageOverlays)
+                    if (o.visible)
+                      RotatedOverlayImage(
+                        // Large scans are shown at a size a phone can hold in memory.
+                        imageProvider: ResizeImage(
+                          FileImage(File(app.imageOverlayPath(o))),
+                          width: 2048,
+                          height: 2048,
+                          policy: ResizeImagePolicy.fit,
+                        ),
+                        topLeftCorner: ll(o.topLeft),
+                        bottomLeftCorner: ll(o.bottomLeft),
+                        bottomRightCorner: ll(o.bottomRight),
+                        opacity: o.opacity,
+                        gaplessPlayback: true,
+                      ),
+                ],
+              ),
             PolygonLayer(
               polygons: [
                 for (final (_, s) in shapes)
@@ -248,15 +398,14 @@ class MapScreenState extends State<MapScreen> {
                     height: 30,
                     child: GestureDetector(
                       behavior: HitTestBehavior.opaque,
-                      onTap: () {
-                        if (_draft == null) showItemSheet(context, m.uid);
-                      },
-                      child: Center(child: _Label(m.displayName)),
+                      onTap: () => _tapItem(m.uid),
+                      child: Center(child: _Label(m.displayName, picked: picked?.contains(m.uid) ?? false)),
                     ),
                   ),
                 ],
                 for (final m in app.markers.values)
-                  if (!isShapeType(m.type)) _pointMarker(app, m, nav?.uid == m.uid),
+                  if (!isShapeType(m.type))
+                    _pointMarker(app, m, nav?.uid == m.uid, picked?.contains(m.uid) ?? false),
                 for (final c in app.contacts.values) _contactMarker(app, c, nav?.uid == c.uid),
               ],
             ),
@@ -317,6 +466,20 @@ class MapScreenState extends State<MapScreen> {
               ),
           ],
         ),
+        if (_lasso && picked != null)
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onPanStart: (d) => setState(() {
+                _lassoPath
+                  ..clear()
+                  ..add(d.localPosition);
+              }),
+              onPanUpdate: (d) => setState(() => _lassoPath.add(d.localPosition)),
+              onPanEnd: (_) => _finishLasso(),
+              child: CustomPaint(painter: _LassoPainter(List.of(_lassoPath))),
+            ),
+          ),
         SafeArea(
           child: Padding(
             padding: const EdgeInsets.all(8),
@@ -364,7 +527,7 @@ class MapScreenState extends State<MapScreen> {
                             tooltip: 'Add a point',
                             active: _placing,
                             onTap: () {
-                              if (_draft == null) setState(() => _placing = !_placing);
+                              if (_draft == null && _selected == null) setState(() => _placing = !_placing);
                             },
                           ),
                           _MapButton(
@@ -372,6 +535,12 @@ class MapScreenState extends State<MapScreen> {
                             tooltip: 'Draw a route or shape',
                             active: draft != null,
                             onTap: _chooseDrawing,
+                          ),
+                          _MapButton(
+                            icon: Icons.checklist,
+                            tooltip: 'Select items to send together',
+                            active: picked != null,
+                            onTap: _toggleSelecting,
                           ),
                           _MapButton(
                             icon: Icons.add,
@@ -389,6 +558,7 @@ class MapScreenState extends State<MapScreen> {
                   ),
                 ),
                 if (draft != null) ...[_draftBar(app, draft), const SizedBox(height: 6)],
+                if (picked != null) ...[_selectionBar(picked), const SizedBox(height: 6)],
                 if (_placing) ...[
                   Material(
                     color: const Color(0xE6101C24),
@@ -417,7 +587,7 @@ class MapScreenState extends State<MapScreen> {
   }
 
   Future<void> _chooseDrawing() async {
-    if (_draft != null) return;
+    if (_draft != null || _selected != null) return;
     final kind = await showModalBottomSheet<ShapeKind>(
       context: context,
       showDragHandle: true,
@@ -602,6 +772,11 @@ class MapScreenState extends State<MapScreen> {
     minNativeZoom: s.minZoom,
     maxNativeZoom: s.maxZoom,
     maxZoom: 22,
+    // Two rings of tiles beyond the screen are loaded ahead, so dragging
+    // moves onto map that is already there.
+    panBuffer: 2,
+    keepBuffer: 3,
+    tileDisplay: const TileDisplay.fadeIn(duration: Duration(milliseconds: 60)),
     evictErrorTileStrategy: EvictErrorTileStrategy.notVisibleRespectMargin,
   );
 
@@ -643,7 +818,7 @@ class MapScreenState extends State<MapScreen> {
     );
   }
 
-  Marker _pointMarker(AppState app, CotEvent m, bool isTarget) {
+  Marker _pointMarker(AppState app, CotEvent m, bool isTarget, bool isPicked) {
     final argb = m.colorArgb;
     final color = argb != null ? Color(argb & 0xFFFFFFFF) : affiliationColor(m.affiliation);
     final Widget symbol;
@@ -666,21 +841,23 @@ class MapScreenState extends State<MapScreen> {
       alignment: Alignment.center,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: () => showItemSheet(context, m.uid),
+        onTap: () => _tapItem(m.uid),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             const SizedBox(height: 13),
             Container(
-              decoration: isTarget
+              decoration: isPicked || isTarget
                   ? BoxDecoration(
                       shape: BoxShape.circle,
-                      border: Border.all(color: const Color(0xFFFFA726), width: 2),
+                      color: isPicked ? const Color(0x664FC3F7) : null,
+                      border: Border.all(
+                          color: isPicked ? const Color(0xFF4FC3F7) : const Color(0xFFFFA726), width: 2),
                     )
                   : null,
               child: symbol,
             ),
-            _Label(m.displayName),
+            _Label(m.displayName, picked: isPicked),
           ],
         ),
       ),
@@ -900,20 +1077,48 @@ class _Draft {
   };
 }
 
+/// The loop being drawn around items to pick.
+class _LassoPainter extends CustomPainter {
+  _LassoPainter(this.path);
+  final List<Offset> path;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (path.length < 2) return;
+    final loop = ui.Path()..addPolygon(path, true);
+    canvas.drawPath(loop, Paint()..color = const Color(0x334FC3F7));
+    canvas.drawPath(
+      loop,
+      Paint()
+        ..color = const Color(0xFF4FC3F7)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.5,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_LassoPainter old) => old.path.length != path.length;
+}
+
 class _Label extends StatelessWidget {
-  const _Label(this.text);
+  const _Label(this.text, {this.picked = false});
   final String text;
+  final bool picked;
 
   @override
   Widget build(BuildContext context) => Container(
     margin: const EdgeInsets.only(top: 1),
     padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-    decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.65), borderRadius: BorderRadius.circular(3)),
+    decoration: BoxDecoration(
+      color: picked ? const Color(0xFF4FC3F7) : Colors.black.withValues(alpha: 0.65),
+      borderRadius: BorderRadius.circular(3),
+    ),
     child: Text(
       text,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
-      style: const TextStyle(fontSize: 11, color: Colors.white, fontWeight: FontWeight.w600, height: 1.1),
+      style: TextStyle(
+          fontSize: 11, color: picked ? Colors.black : Colors.white, fontWeight: FontWeight.w600, height: 1.1),
     ),
   );
 }

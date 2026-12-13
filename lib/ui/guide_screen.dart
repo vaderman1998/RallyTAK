@@ -29,7 +29,8 @@ const List<GuideTopic> guideTopics = [
     'Getting around the map',
     [
       'The buttons down the side of the map are, from the top: maps and offline areas, centre on my position, '
-          'north up or heading up, add a point, draw a route or shape, and zoom in and out.',
+          'north up or heading up, add a point, draw a route or shape, select items to send together, and zoom in '
+          'and out.',
       'Tap the centre button once to jump to your position and keep following it. Dragging the map stops following.',
       'Tap anything on the map (a teammate, a marker, a route) to open its details.',
     ],
@@ -50,6 +51,22 @@ const List<GuideTopic> guideTopics = [
     notes: [
       'A marker you kept to yourself can be sent later: tap it and choose "Share".',
       'Deleting a marker you shared removes it for everyone. Deleting someone else\'s only removes it from your map.',
+    ],
+  ),
+  GuideTopic(
+    Icons.checklist,
+    'Sending several items at once',
+    [
+      'Tap "Select items to send together" on the map. A bar appears along the bottom.',
+      'Tap each marker, route or shape to pick it. Tap it again to let it go.',
+      'To pick a group, tap the loop button in the bar and draw a loop around the items with your finger. '
+          'The other button picks everything in view.',
+      'Tap "Send", then choose "Send to everyone", "Send to chosen contacts" or "Make a data package".',
+    ],
+    notes: [
+      'Sending to chosen contacts works for people heard through a TAK server or on the local network. '
+          'Someone heard only by radio cannot be singled out; use "Send to everyone".',
+      'The same menu can delete everything you picked.',
     ],
   ),
   GuideTopic(
@@ -88,7 +105,7 @@ const List<GuideTopic> guideTopics = [
     Icons.dns_outlined,
     'Connecting to a TAK server',
     [
-      'Go to Settings, then TAK servers. The ways to add one are listed under your servers.',
+      'Go to More, then TAK servers. The ways to add one are listed under your servers.',
       'If your admin gave you a .zip file, choose "Import data package". The connection and certificates are set up '
           'for you.',
       'If you were shown a QR code, choose "Scan a sign-in QR code" and point the camera at it. '
@@ -96,20 +113,27 @@ const List<GuideTopic> guideTopics = [
       'If you were given a username and password, choose "Sign in with username and password". The server issues this '
           'device its own certificate.',
       'Otherwise choose "Add manually" and enter the address, port and certificate files.',
-      'Tap a connected server and then "Channels" to choose which of your server groups are switched on.',
+      'Go to More, then Channels, to choose which of your server groups are switched on. '
+          '"All on" and "All off" change them together.',
     ],
     notes: [
-      '"Accept any server certificate" skips checking who the server is. Use it only for a server you are sure of.',
+      'Many TAK servers use a certificate this phone has no way to check. When that happens you are shown who the '
+          'certificate was issued to and its fingerprint, and asked whether to trust it. Only that exact certificate '
+          'is then trusted; if the server ever shows a different one you are asked again.',
+      'If a server in the list says it could not be verified, tap "Review the certificate" under it.',
+      '"Accept any server certificate" skips checking who the server is altogether. Prefer trusting one '
+          'certificate as above.',
     ],
   ),
   GuideTopic(
     Icons.sync_outlined,
     'Data Sync missions',
     [
-      'Go to Settings, then Data Sync. Missions on each connected server are listed.',
+      'Go to More, then Data Sync. Missions on each connected server are listed.',
       'Open a mission and tap "Subscribe". Its markers, files and log then stay up to date on this device.',
       'To put one of your markers in a mission, tap the marker and choose "Add to mission".',
       'Inside a mission you can also "Add a file" or "Add a log entry".',
+      'Tap a KML or KMZ file in a mission and choose "Put on the map" to show what it holds.',
     ],
     intro: 'A mission is a shared folder on the server that keeps a group\'s map items, files and notes in step.',
   ),
@@ -117,8 +141,8 @@ const List<GuideTopic> guideTopics = [
     Icons.inventory_2_outlined,
     'Data packages',
     [
-      'Go to Settings, then Data packages.',
-      'To bring one in, choose "Import a package file" for a .zip on this phone, or "Get from a TAK server" to browse '
+      'Go to More, then Data packages.',
+      'To bring one in, choose "Import a file" for a .zip on this phone, or "Get from a TAK server" to browse '
           'what is posted on a server.',
       'To make one, choose "New package from map items" and tick the markers, routes and shapes to include.',
       'Tap a package to "Send" it to people on a server, "Post on server" for anyone to fetch, or "Save as file".',
@@ -129,6 +153,24 @@ const List<GuideTopic> guideTopics = [
       'Server settings inside a package are only used when you import the file yourself or fetch it from your own '
           'server, never from a package someone sent you.',
       'Deleting a package leaves what it brought in on the map.',
+    ],
+  ),
+  GuideTopic(
+    Icons.travel_explore,
+    'KML, KMZ and image overlays',
+    [
+      'Go to More, then "Import a file", and pick a .kml or .kmz file.',
+      'Its points, lines and areas appear on the map as items of yours that nobody else has been sent. '
+          'Share them like any other item.',
+      'Pictures laid over the map (ground overlays) appear as image overlays. Switch each one on or off from the '
+          'layers button on the map.',
+      'Go to More, then "Maps and image overlays", to make an overlay more see-through, jump to it, or remove it.',
+    ],
+    notes: [
+      'Importing the same file again replaces what it brought in the first time.',
+      'An overlay whose picture is on the web rather than inside the file is not brought in. '
+          'A KMZ file carries its pictures with it.',
+      'Very long lines are simplified, and at most 2000 items are taken from one file.',
     ],
   ),
   GuideTopic(

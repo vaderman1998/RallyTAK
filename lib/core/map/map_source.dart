@@ -188,6 +188,9 @@ class MapSource {
     }
   }
 
+  /// The same source reading its tiles from [path].
+  MapSource withFilePath(String path) => MapSource.fromJson({...toJson(), 'filePath': path});
+
   static String listToJson(List<MapSource> list) => jsonEncode(list.map((e) => e.toJson()).toList());
 
   static String _slug(String name) =>

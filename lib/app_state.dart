@@ -18,6 +18,8 @@ import 'core/cot/cot_builders.dart';
 import 'core/cot/cot_event.dart';
 import 'core/cot/shapes.dart';
 import 'core/geo.dart';
+import 'core/map/image_overlay.dart';
+import 'core/map/kml.dart';
 import 'core/map/map_source.dart';
 import 'core/map/tile_store.dart';
 import 'core/meshtastic/meshtastic_service.dart';
@@ -148,7 +150,13 @@ class AppState extends ChangeNotifier {
 
   Future<void> start() async {
     customSources = MapSource.listFromJson(settings.customMapSources);
+    try {
+      await _rebasePaths();
+    } catch (_) {
+      // Paths stay as they were; a missing file shows up where it is used.
+    }
     await _loadMarkers();
+    await _loadImageOverlays();
     await _loadPackages();
     for (final g in ChatGroup.listFromJson(settings.chatGroups)) {
       groups[g.id] = g;
@@ -386,6 +394,7 @@ class AppState extends ChangeNotifier {
         final c = connections.remove(id)!;
         c.state.removeListener(notifyListeners);
         c.lastError.removeListener(notifyListeners);
+        c.refusedCert.removeListener(notifyListeners);
         c.stop();
         serverGroups.remove(id);
         serverGroupErrors.remove(id);
@@ -407,6 +416,14 @@ class AppState extends ChangeNotifier {
       };
       c.state.addListener(notifyListeners);
       c.lastError.addListener(notifyListeners);
+      c.refusedCert.addListener(notifyListeners);
+      c.refusedCert.addListener(() {
+        // Said once for each certificate, not at every redial.
+        final cert = c.refusedCert.value;
+        if (cert != null && _refusedTold.add('${s.id}|${cert.fingerprint}')) {
+          notice.value = '${s.name} could not be verified. Open Settings, TAK servers to review its certificate.';
+        }
+      });
       connections[s.id] = c..start();
     }
     notifyListeners();
@@ -426,9 +443,63 @@ class AppState extends ChangeNotifier {
     if (old != null) {
       old.state.removeListener(notifyListeners);
       old.lastError.removeListener(notifyListeners);
+      old.refusedCert.removeListener(notifyListeners);
       old.stop();
     }
     syncServers();
+  }
+
+  final Set<String> _refusedTold = {};
+
+  /// Trusts one server certificate that this device could not verify, and
+  /// reconnects.
+  void trustServerCert(String serverId, String fingerprint) {
+    final server = settings.servers.where((s) => s.id == serverId).firstOrNull;
+    if (server == null) return;
+    if (!server.trustedCerts.contains(fingerprint)) server.trustedCerts = [...server.trustedCerts, fingerprint];
+    saveServer(server);
+  }
+
+  /// An iPhone can move the app's folder when the app is updated, which
+  /// leaves the stored paths of certificates and map files pointing at
+  /// nothing. Points them back at the same files in the folder as it is now.
+  Future<void> _rebasePaths() async {
+    final docs = (await getApplicationDocumentsDirectory()).path;
+    String? moved(String? path) {
+      if (path == null || path.isEmpty || File(path).existsSync()) return null;
+      final norm = path.replaceAll('\\', '/');
+      for (final folder in const ['/certs/', '/maps/']) {
+        final i = norm.lastIndexOf(folder);
+        if (i < 0) continue;
+        final candidate = p.join(docs, norm.substring(i + 1));
+        if (File(candidate).existsSync()) return candidate;
+      }
+      return null;
+    }
+
+    final servers = settings.servers;
+    var changed = false;
+    for (final s in servers) {
+      String? v;
+      if ((v = moved(s.clientP12Path)) != null) (s.clientP12Path = v, changed = true);
+      if ((v = moved(s.caP12Path)) != null) (s.caP12Path = v, changed = true);
+      if ((v = moved(s.caPemPath)) != null) (s.caPemPath = v, changed = true);
+      if ((v = moved(s.clientCertPemPath)) != null) (s.clientCertPemPath = v, changed = true);
+      if ((v = moved(s.clientKeyPemPath)) != null) (s.clientKeyPemPath = v, changed = true);
+    }
+    if (changed) settings.servers = servers;
+
+    var sourcesChanged = false;
+    customSources = [
+      for (final s in customSources)
+        () {
+          final v = moved(s.filePath);
+          if (v == null) return s;
+          sourcesChanged = true;
+          return s.withFilePath(v);
+        }(),
+    ];
+    if (sourcesChanged) settings.customMapSources = MapSource.listToJson(customSources);
   }
 
   void deleteServer(String id) {
@@ -1558,6 +1629,93 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Sends several map items to everyone at once. Ones dropped for my own
+  /// map become shared; ones already out are sent again. Returns how many
+  /// went and how many the admin lock held back.
+  ({int sent, int blocked}) shareItems(Iterable<String> uids) {
+    var sent = 0, blocked = 0;
+    for (final uid in uids.toList()) {
+      final e = markers[uid];
+      if (e == null) continue;
+      if (!canShareItem(e)) {
+        blocked++;
+        continue;
+      }
+      if (!isSharedMarker(uid)) {
+        settings.unsharedMarkers = settings.unsharedMarkers.where((u) => u != uid).toList();
+      }
+      _broadcast(e);
+      sent++;
+    }
+    if (sent > 0) notifyListeners();
+    return (sent: sent, blocked: blocked);
+  }
+
+  /// Sends several map items to chosen contacts only: through the server
+  /// for contacts heard there, straight to the device for contacts on the
+  /// local network. Contacts heard only by radio cannot be singled out.
+  /// Returns how many items went, how many the admin lock held back, and
+  /// the contacts that could not be reached.
+  Future<({int sent, int blocked, List<String> unreached})> sendItemsTo(
+      Iterable<String> uids, Iterable<String> contactUids) async {
+    final to = contactUids.map((u) => contacts[u]).whereType<CotEvent>().toList();
+    final viaServer = to.where((c) => c.source == CotSource.server).toList();
+    final local = <CotEvent, ({String host, int port, bool udp})>{
+      for (final c in to) c: ?MeshSa.directAddress(c),
+    };
+    final reached = <String>{
+      if (connections.values.any((c) => c.isConnected)) ...viaServer.map((c) => c.uid),
+    };
+    var sent = 0, blocked = 0;
+    for (final uid in uids.toList()) {
+      final e = markers[uid];
+      if (e == null) continue;
+      if (!canShareItem(e)) {
+        blocked++;
+        continue;
+      }
+      var went = false;
+      if (viaServer.isNotEmpty) {
+        // The server delivers an event to the callsigns named in it and to nobody else.
+        final dest = viaServer.map((c) => '<dest callsign="${CotEvent.escape(c.displayName)}"/>').join();
+        final directed = CotEvent(
+          uid: e.uid,
+          type: e.type,
+          how: e.how,
+          lat: e.lat,
+          lon: e.lon,
+          hae: e.hae,
+          ce: e.ce,
+          le: e.le,
+          time: e.time,
+          start: e.start,
+          stale: e.stale,
+          detailXml: '${e.detailXml.replaceAll(RegExp(r'<marti>.*?</marti>|<marti\s*/>', dotAll: true), '')}'
+              '<marti>$dest</marti>',
+        );
+        for (final c in connections.values) {
+          went |= c.send(directed);
+        }
+      }
+      for (final entry in local.entries) {
+        final a = entry.value;
+        if (await meshSa.sendDirect(e, host: a.host, port: a.port, udp: a.udp)) {
+          went = true;
+          reached.add(entry.key.uid);
+        }
+      }
+      if (went) sent++;
+    }
+    return (
+      sent: sent,
+      blocked: blocked,
+      unreached: [
+        for (final c in to)
+          if (!reached.contains(c.uid)) c.displayName,
+      ],
+    );
+  }
+
   void deleteMarker(String uid, {bool tellOthers = true}) {
     final e = markers.remove(uid);
     if (e == null) return;
@@ -1793,7 +1951,22 @@ class AppState extends ChangeNotifier {
             }
             await _applyPackage(DataPackage.read(item.bytes, fallbackName: item.fileName), item.bytes, out,
                 allowServers, depth + 1);
+          case PackageItemKind.kml:
+            // Pictures a bare .kml refers to sit beside it in the package.
+            final folder = item.path.contains('/') ? item.path.substring(0, item.path.lastIndexOf('/') + 1) : '';
+            final beside = {for (final other in pkg.items) other.path.toLowerCase(): other.bytes};
+            await _applyKml(
+                KmlFile.read(item.bytes,
+                    fileName: item.fileName,
+                    resolve: (href) {
+                      final key = Uri.decodeComponent(href.replaceAll('\\', '/')).toLowerCase();
+                      return beside['${folder.toLowerCase()}$key'] ?? beside[key];
+                    }),
+                item.fileName,
+                out);
           case PackageItemKind.file:
+            // A picture that a KML file in the package lays over the map is
+            // taken with that file.
             final dir = await packageFilesDir(pkg.uid);
             await dir.create(recursive: true);
             await File(p.join(dir.path, item.fileName)).writeAsBytes(item.bytes);
@@ -1827,6 +2000,7 @@ class AppState extends ChangeNotifier {
     final out = PackageImport(pkg.name);
     await _applyPackage(pkg, zip, out, allowServers, 0);
     if (out.mapItems > 0) _saveMarkers();
+    if (out.overlays > 0) _saveImageOverlays();
     if (keep) {
       final hash = DataPackage.sha256Of(zip);
       packages.removeWhere((r) => r.id == pkg.uid);
@@ -1845,6 +2019,185 @@ class AppState extends ChangeNotifier {
       out.record = record;
       await _savePackages();
     }
+    notifyListeners();
+    return out;
+  }
+
+  // ---- KML and image overlays ---------------------------------------------
+
+  /// Pictures laid over the map, in the order they were added.
+  final List<ImageOverlay> imageOverlays = [];
+  String _overlayDir = '';
+
+  /// Where an overlay's picture is on this device.
+  String imageOverlayPath(ImageOverlay o) => p.join(_overlayDir, o.file);
+
+  Future<void> _loadImageOverlays() async {
+    try {
+      final dir = Directory(p.join((await getApplicationDocumentsDirectory()).path, 'overlays'));
+      await dir.create(recursive: true);
+      _overlayDir = dir.path;
+      imageOverlays
+        ..clear()
+        ..addAll(ImageOverlay.listFromJson(settings.imageOverlays)
+            .where((o) => File(p.join(dir.path, o.file)).existsSync()));
+    } catch (_) {
+      // Overlays are an extra; the map works without them.
+    }
+  }
+
+  void _saveImageOverlays() => settings.imageOverlays = ImageOverlay.listToJson(imageOverlays);
+
+  void setImageOverlayVisible(String id, bool visible) {
+    final o = imageOverlays.where((o) => o.id == id).firstOrNull;
+    if (o == null) return;
+    o.visible = visible;
+    _saveImageOverlays();
+    notifyListeners();
+  }
+
+  void setImageOverlayOpacity(String id, double opacity) {
+    final o = imageOverlays.where((o) => o.id == id).firstOrNull;
+    if (o == null) return;
+    o.opacity = opacity.clamp(0.1, 1.0);
+    _saveImageOverlays();
+    notifyListeners();
+  }
+
+  Future<void> deleteImageOverlay(String id) async {
+    final o = imageOverlays.where((o) => o.id == id).firstOrNull;
+    if (o == null) return;
+    imageOverlays.remove(o);
+    _saveImageOverlays();
+    notifyListeners();
+    try {
+      await File(imageOverlayPath(o)).delete();
+    } catch (_) {}
+  }
+
+  /// The most placemarks taken from one file, and the most points kept in
+  /// one line or area: a phone slows down long before a desktop would.
+  static const int maxKmlItems = 2000;
+  static const int maxKmlPoints = 300;
+  static const int maxOverlayBytes = 40 * 1024 * 1024;
+
+  static String _kmlId(String file, String what) =>
+      DataPackage.sha256Of(utf8.encode('$file|$what')).substring(0, 32);
+
+  /// Evenly thins a long line, keeping both ends.
+  static List<GeoPoint> _thinned(List<GeoPoint> pts) {
+    if (pts.length <= maxKmlPoints) return pts;
+    final step = (pts.length - 1) / (maxKmlPoints - 1);
+    return [for (var i = 0; i < maxKmlPoints; i++) pts[(i * step).round().clamp(0, pts.length - 1)]];
+  }
+
+  /// Puts what a KML file holds on the map: its points, lines and areas as
+  /// map items of mine that have not been sent to anyone, and its pictures
+  /// as image overlays. Importing the same file again replaces what it
+  /// brought the first time.
+  Future<void> _applyKml(KmlFile kml, String fileName, PackageImport out) async {
+    var index = 0, thinned = 0;
+    for (final pm in kml.placemarks.take(maxKmlItems)) {
+      index++;
+      final uid = 'kml-${_kmlId(fileName, '$index|${pm.name}')}';
+      final colour = (pm.colorArgb ?? 0xFFFFFF00).toSigned(32);
+      final CotEvent e;
+      switch (pm.geometry) {
+        case KmlGeometry.point:
+          e = buildMarker(
+            uid: uid,
+            name: pm.name.isEmpty ? 'Point $index' : pm.name,
+            lat: pm.points.first.lat,
+            lon: pm.points.first.lon,
+            type: 'b-m-p-s-m',
+            colorArgb: colour,
+            remarks: pm.description,
+            creatorUid: settings.uid,
+            creatorCallsign: settings.callsign,
+          );
+        case KmlGeometry.line || KmlGeometry.polygon:
+          final points = _thinned(pm.points);
+          if (points.length < pm.points.length) thinned++;
+          final area = pm.geometry == KmlGeometry.polygon;
+          e = buildShape(
+            uid: uid,
+            kind: area ? ShapeKind.polygon : ShapeKind.line,
+            name: pm.name.isEmpty ? '${area ? 'Area' : 'Line'} $index' : pm.name,
+            points: points,
+            colorArgb: colour,
+            remarks: pm.description,
+            creatorUid: settings.uid,
+            creatorCallsign: settings.callsign,
+          );
+      }
+      if (_adoptPackageItem(e)) {
+        out.mapItems++;
+        out.at ??= (lat: markers[uid]!.lat, lon: markers[uid]!.lon);
+      }
+    }
+    if (kml.placemarks.length > maxKmlItems) {
+      out.problems.add('$fileName has ${kml.placemarks.length} items; only the first $maxKmlItems were brought in.');
+    }
+    if (thinned > 0) {
+      out.problems.add('$thinned long line${thinned == 1 ? ' was' : 's were'} simplified to $maxKmlPoints points.');
+    }
+
+    for (final o in kml.overlays) {
+      final label = o.name.isEmpty ? p.basename(o.href) : o.name;
+      if (o.isRemote) {
+        out.problems.add('$label: its picture is on the web, not in the file, so it was not brought in.');
+        continue;
+      }
+      final bytes = kml.image(o.href);
+      if (bytes == null) {
+        out.problems.add('$label: its picture (${o.href}) is not in the file.');
+        continue;
+      }
+      if (bytes.length > maxOverlayBytes) {
+        out.problems.add('$label: its picture is too large to lay over the map on a phone.');
+        continue;
+      }
+      final ext = p.extension(o.href).toLowerCase();
+      if (!const ['.png', '.jpg', '.jpeg', '.gif', '.bmp', '.webp'].contains(ext)) {
+        out.problems.add('$label: ${ext.isEmpty ? 'its picture' : '$ext pictures'} cannot be shown.');
+        continue;
+      }
+      final id = _kmlId(fileName, 'overlay|${o.href}|${o.name}');
+      // Named after its contents, so a changed picture is not mistaken for
+      // the one already shown.
+      final file = '$id-${DataPackage.sha256Of(bytes).substring(0, 8)}$ext';
+      await File(p.join(_overlayDir, file)).writeAsBytes(bytes);
+      final previous = imageOverlays.where((x) => x.id == id).firstOrNull;
+      imageOverlays.removeWhere((x) => x.id == id);
+      if (previous != null && previous.file != file) {
+        await File(imageOverlayPath(previous)).delete().catchError((_) => File(''));
+      }
+      imageOverlays.add(ImageOverlay(
+        id: id,
+        name: label,
+        file: file,
+        topLeft: o.topLeft,
+        bottomLeft: o.bottomLeft,
+        bottomRight: o.bottomRight,
+        opacity: previous?.opacity ?? o.opacity.clamp(0.1, 1.0),
+        from: fileName,
+      ));
+      out.overlays++;
+      out.at ??= imageOverlays.last.centre;
+    }
+  }
+
+  /// Brings in a file the user picked: KML or KMZ onto the map, anything
+  /// else as a data package. Throws [FormatException] when it is neither.
+  Future<PackageImport> importFile(Uint8List bytes, String fileName) async {
+    if (!KmlFile.looksLike(bytes, fileName)) {
+      return importPackage(bytes, fallbackName: p.basenameWithoutExtension(fileName));
+    }
+    final kml = KmlFile.read(bytes, fileName: fileName);
+    final out = PackageImport(kml.name);
+    await _applyKml(kml, fileName, out);
+    if (out.mapItems > 0) _saveMarkers();
+    if (out.overlays > 0) _saveImageOverlays();
     notifyListeners();
     return out;
   }

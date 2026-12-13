@@ -8,6 +8,7 @@ import '../app_state.dart';
 import '../core/settings.dart';
 import '../core/tak/provisioning.dart';
 import '../core/tak/tak_connection.dart';
+import 'cert_trust.dart';
 import 'qr_actions.dart';
 import 'server_channels_screen.dart';
 
@@ -69,7 +70,9 @@ class ServersScreen extends StatelessWidget {
                 LinkState.waiting => (const Color(0xFFEF5350), error ?? 'Reconnecting…'),
                 LinkState.disabled => (Colors.white38, 'Disabled'),
               };
-              return ListTile(
+              final refused = state == LinkState.connected ? null : conn?.refusedCert.value;
+              return Column(mainAxisSize: MainAxisSize.min, children: [
+                ListTile(
                 leading: Icon(Icons.circle, color: color, size: 14),
                 title: Text(s.name),
                 subtitle: Text(
@@ -85,7 +88,24 @@ class ServersScreen extends StatelessWidget {
                 ),
                 onTap: () => Navigator.push(
                     context, MaterialPageRoute<void>(builder: (_) => ServerEditScreen(server: s, isNew: false))),
-              );
+                ),
+                if (refused != null)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(46, 0, 16, 8),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: FilledButton.tonalIcon(
+                        icon: const Icon(Icons.gpp_maybe_outlined),
+                        label: const Text('Review the certificate'),
+                        onPressed: () async {
+                          final ok = await askToTrustCertificate(context,
+                              host: s.host, cert: refused, action: 'Trust and connect');
+                          if (ok) app.trustServerCert(s.id, refused.fingerprint);
+                        },
+                      ),
+                    ),
+                  ),
+              ]);
             }),
           const Divider(height: 32),
           ListTile(
@@ -290,6 +310,19 @@ class _ServerEditScreenState extends State<ServerEditScreen> {
                   controller: _caPw,
                   obscureText: true,
                   decoration: const InputDecoration(labelText: 'Truststore password', isDense: true)),
+            if (s.trustedCerts.isNotEmpty)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.gpp_maybe_outlined),
+                title: Text(s.trustedCerts.length == 1
+                    ? 'A certificate you chose to trust'
+                    : '${s.trustedCerts.length} certificates you chose to trust'),
+                subtitle: const Text('Accepted although this device could not verify it'),
+                trailing: TextButton(
+                  onPressed: () => setState(() => s.trustedCerts = []),
+                  child: const Text('Forget'),
+                ),
+              ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('Accept any server certificate'),
@@ -350,7 +383,7 @@ class _EnrollScreenState extends State<EnrollScreen> {
   bool _busy = false;
   String? _error;
 
-  Future<void> _go() async {
+  Future<void> _go({String? acceptFingerprint}) async {
     final host = _host.text.trim();
     if (host.isEmpty || _user.text.trim().isEmpty || _pass.text.isEmpty) {
       return setState(() => _error = 'Enter the server address, username and password');
@@ -371,14 +404,33 @@ class _EnrollScreenState extends State<EnrollScreen> {
         caP12Path: _caPath,
         caP12Password: _caPw.text,
         allowUntrusted: _untrusted,
+        acceptFingerprint: acceptFingerprint,
       );
       // An unverified sign-in leaves nothing to verify the stream with unless
       // the server sent its CA; only then carry the choice over.
       if (_untrusted && server.caPemPath == null && server.caP12Path == null) server.allowUntrusted = true;
+      // The certificate accepted for the sign-in stays trusted for this
+      // server, and only that one: the connection is otherwise checked
+      // against the certificate authority the server handed out.
+      if (acceptFingerprint != null) server.trustedCerts = [acceptFingerprint];
       app.saveServer(server);
       if (mounted) {
         _toast(context, 'Signed in. Connecting to ${server.name}…');
         Navigator.pop(context);
+      }
+    } on UntrustedServerException catch (e) {
+      if (!mounted) return;
+      setState(() => _busy = false);
+      // Asked once: a second refusal means the certificate changed between
+      // tries, which is not something to wave through.
+      if (acceptFingerprint == null &&
+          await askToTrustCertificate(context,
+              host: host, cert: e.cert, action: 'Trust and sign in', sendsPassword: true)) {
+        if (mounted) await _go(acceptFingerprint: e.cert.fingerprint);
+      } else if (mounted) {
+        setState(() => _error = acceptFingerprint == null
+            ? 'Not signed in: the server could not be verified. If you have its truststore, add it under Advanced.'
+            : 'Not signed in: the server presented a different certificate the second time.');
       }
     } on ProvisioningException catch (e) {
       if (mounted) setState(() => _error = e.message);
@@ -468,7 +520,7 @@ class _EnrollScreenState extends State<EnrollScreen> {
             ),
           const SizedBox(height: 20),
           FilledButton(
-            onPressed: _busy ? null : _go,
+            onPressed: _busy ? null : () => _go(),
             child: _busy
                 ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
                 : const Text('Sign in'),

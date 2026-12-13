@@ -10,6 +10,7 @@ import '../cot/cot_builders.dart';
 import '../cot/cot_event.dart';
 import '../proto/wire.dart';
 import '../settings.dart';
+import 'cert_info.dart';
 import 'takproto.dart';
 
 enum LinkState { disabled, connecting, connected, waiting }
@@ -30,6 +31,10 @@ class TakConnection {
 
   /// Human-readable reason for the most recent failure, if any.
   final ValueNotifier<String?> lastError = ValueNotifier(null);
+
+  /// The certificate the server showed when the last attempt failed because
+  /// it could not be verified, for asking the user whether to trust it.
+  final ValueNotifier<CertInfo?> refusedCert = ValueNotifier(null);
 
   /// Called each time the link comes up, so the owner can announce itself.
   void Function()? onConnected;
@@ -118,6 +123,7 @@ class TakConnection {
       _lastRx = DateTime.now();
       _connectedAt = DateTime.now();
       lastError.value = null;
+      refusedCert.value = null;
       state.value = LinkState.connected;
 
       _sub = socket.listen(
@@ -134,8 +140,23 @@ class TakConnection {
       onConnected?.call();
     } catch (e) {
       if (gen != _generation) return;
+      // Asked once, not at every redial.
+      if (config.tls && isCertificateFailure(e) && refusedCert.value == null) unawaited(_noteRefused());
       _fail(_describe(e));
     }
+  }
+
+  /// Finds out which certificate the server showed, so it can be offered to
+  /// the user to trust.
+  Future<void> _noteRefused() async {
+    SecurityContext? ctx;
+    try {
+      ctx = securityContextFor(config);
+    } catch (_) {
+      // Unreadable certificate files: probe without them.
+    }
+    final cert = await probeCertificate(config.host, config.port, context: ctx);
+    if (cert != null && _running && !isConnected) refusedCert.value = cert;
   }
 
   Future<Socket> _open() =>
@@ -149,15 +170,17 @@ class TakConnection {
     final ctx = securityContextFor(config);
 
     X509Certificate? rejected;
-    bool onBad(X509Certificate cert) {
-      rejected = cert;
-      return config.allowUntrusted;
-    }
-
     final raw = await Socket.connect(config.host, port, timeout: _connectTimeout);
     try {
-      return await SecureSocket.secure(raw, host: verifyHost ?? config.host, context: ctx, onBadCertificate: onBad)
-          .timeout(_connectTimeout);
+      return await secureChecked(
+        raw,
+        host: verifyHost ?? config.host,
+        context: ctx,
+        trusted: config.trustedCerts,
+        allowAny: config.allowUntrusted,
+        timeout: _connectTimeout,
+        onRejected: (cert) => rejected = cert,
+      );
     } catch (e) {
       raw.destroy();
       // TAK server certificates are usually issued to a name other than the
@@ -214,6 +237,11 @@ class TakConnection {
   /// A short, readable reason for a connection failure.
   static String describeError(Object e) {
     if (e is HandshakeException) {
+      if (isCertificateFailure(e)) {
+        return e.message.contains(pinMismatchMessage)
+            ? 'The server is showing a different certificate from the one you trusted'
+            : "The server's certificate could not be verified";
+      }
       return 'TLS handshake failed: ${e.osError?.message ?? e.message}. '
           'Check the truststore and client certificate for this server.';
     }

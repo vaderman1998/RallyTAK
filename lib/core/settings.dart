@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui';
@@ -65,11 +66,13 @@ class ServerConfig {
     this.caP12Password = 'atakatak',
     this.caPemPath,
     this.allowUntrusted = false,
+    List<String>? trustedCerts,
     this.username = '',
     this.password = '',
     this.clientCertPemPath,
     this.clientKeyPemPath,
-  }) : id = id ?? const Uuid().v4();
+  })  : id = id ?? const Uuid().v4(),
+        trustedCerts = trustedCerts ?? [];
 
   /// Optional stream credentials, for servers that authenticate by
   /// username/password instead of (or as well as) a client certificate.
@@ -105,6 +108,11 @@ class ServerConfig {
   /// Accept any server certificate. Off by default.
   bool allowUntrusted;
 
+  /// SHA-256 fingerprints of server certificates the user chose to trust
+  /// after being shown that this device could not verify them. Only these
+  /// exact certificates are accepted, unlike [allowUntrusted].
+  List<String> trustedCerts;
+
   Map<String, dynamic> toJson() => {
         'id': id,
         'name': name,
@@ -119,6 +127,7 @@ class ServerConfig {
         'caP12Password': caP12Password,
         'caPemPath': caPemPath,
         'allowUntrusted': allowUntrusted,
+        'trustedCerts': trustedCerts,
         'username': username,
         'password': password,
         'clientCertPemPath': clientCertPemPath,
@@ -139,6 +148,7 @@ class ServerConfig {
         caP12Password: j['caP12Password'] as String? ?? 'atakatak',
         caPemPath: j['caPemPath'] as String?,
         allowUntrusted: j['allowUntrusted'] as bool? ?? false,
+        trustedCerts: (j['trustedCerts'] as List?)?.map((e) => '$e').toList(),
         username: j['username'] as String? ?? '',
         password: j['password'] as String? ?? '',
         clientCertPemPath: j['clientCertPemPath'] as String?,
@@ -437,6 +447,10 @@ class Settings extends ChangeNotifier {
   set overlayIds(List<String> v) => _set('overlayIds', v);
 
   /// Points dropped for my own map only, never sent to anyone.
+  /// Pictures laid over the map, as JSON.
+  String get imageOverlays => _prefs.getString('imageOverlays') ?? '[]';
+  set imageOverlays(String v) => _set('imageOverlays', v);
+
   List<String> get unsharedMarkers => _prefs.getStringList('unsharedMarkers') ?? [];
   set unsharedMarkers(List<String> v) => _set('unsharedMarkers', v);
 
@@ -447,10 +461,21 @@ class Settings extends ChangeNotifier {
   double get lastLat => _prefs.getDouble('lastLat') ?? 0;
   double get lastLon => _prefs.getDouble('lastLon') ?? 0;
   double get lastZoom => _prefs.getDouble('lastZoom') ?? 3;
+  (double, double, double)? _camera;
+  Timer? _cameraTimer;
+
+  /// Remembers where the map is looking. Called for every frame of a drag,
+  /// so the write waits until the map has been still for a moment.
   void saveCamera(double lat, double lon, double zoom) {
-    _prefs.setDouble('lastLat', lat);
-    _prefs.setDouble('lastLon', lon);
-    _prefs.setDouble('lastZoom', zoom);
+    _camera = (lat, lon, zoom);
+    _cameraTimer?.cancel();
+    _cameraTimer = Timer(const Duration(milliseconds: 700), () {
+      final c = _camera;
+      if (c == null) return;
+      _prefs.setDouble('lastLat', c.$1);
+      _prefs.setDouble('lastLon', c.$2);
+      _prefs.setDouble('lastZoom', c.$3);
+    });
   }
 
   void _set(String key, Object value) {

@@ -58,6 +58,17 @@ Future<void> showLayersSheet(BuildContext context, MapCamera Function() camera) 
                           on ? [...overlayIds, s.id] : overlayIds.where((id) => id != s.id).toList(),
                 ),
             ],
+            if (app.imageOverlays.isNotEmpty) ...[
+              const _Heading('Image overlays'),
+              for (final o in app.imageOverlays)
+                SwitchListTile(
+                  dense: true,
+                  title: Text(o.name),
+                  subtitle: o.from.isEmpty ? null : Text('From ${o.from}'),
+                  value: o.visible,
+                  onChanged: (on) => app.setImageOverlayVisible(o.id, on),
+                ),
+            ],
             const _Heading('Offline'),
             ListTile(
               leading: const Icon(Icons.download_for_offline_outlined),

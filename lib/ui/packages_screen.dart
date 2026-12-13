@@ -15,6 +15,7 @@ import '../core/tak/package_client.dart';
 import '../core/tak/tak_http.dart';
 import '../core/tak/tak_connection.dart';
 import 'layers_sheet.dart' show formatBytes;
+import 'more_screen.dart' show showImportResult;
 import 'settings_screen.dart' show SectionHeader;
 
 void _toast(BuildContext context, String text) =>
@@ -42,13 +43,12 @@ class _PackagesScreenState extends State<PackagesScreen> {
 
   Future<void> _importFile() async {
     final app = context.read<AppState>();
-    final picked = await FilePicker.pickFiles(dialogTitle: 'Choose a data package (.zip)');
+    final picked = await FilePicker.pickFiles(dialogTitle: 'Choose a data package (.zip), KML or KMZ file');
     final path = picked.firstOrNull?.path;
     if (path == null) return;
     setState(() => _busy = true);
     try {
-      final result = await app.importPackage(await File(path).readAsBytes(),
-          fallbackName: p.basenameWithoutExtension(path));
+      final result = await app.importFile(await File(path).readAsBytes(), p.basename(path));
       if (mounted) await _showResult(result);
     } on FormatException catch (e) {
       if (mounted) _toast(context, e.message);
@@ -73,27 +73,7 @@ class _PackagesScreenState extends State<PackagesScreen> {
     if (result != null && mounted) await _showResult(result);
   }
 
-  Future<void> _showResult(PackageImport result) => showDialog<void>(
-        context: context,
-        builder: (d) => AlertDialog(
-          title: Text(result.name),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(result.nothing ? 'Nothing in it could be used.' : 'Brought in ${result.summary}.'),
-                for (final problem in result.problems)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Text(problem, style: const TextStyle(color: Color(0xFFFFCA28))),
-                  ),
-              ],
-            ),
-          ),
-          actions: [FilledButton(onPressed: () => Navigator.pop(d), child: const Text('OK'))],
-        ),
-      );
+  Future<void> _showResult(PackageImport result) => showImportResult(context, result);
 
   Future<void> _create() async {
     final app = context.read<AppState>();
@@ -235,8 +215,8 @@ class _PackagesScreenState extends State<PackagesScreen> {
           ),
           ListTile(
             leading: const Icon(Icons.file_open_outlined),
-            title: const Text('Import a package file'),
-            subtitle: const Text('A .zip data package from ATAK, WinTAK, iTAK or a TAK server'),
+            title: const Text('Import a file'),
+            subtitle: const Text('A .zip data package from ATAK, WinTAK, iTAK or a TAK server, or a KML or KMZ file'),
             enabled: !_busy,
             onTap: _importFile,
           ),
@@ -304,6 +284,7 @@ class _PackageSheetState extends State<_PackageSheet> {
         PackageItemKind.serverSettings => (Icons.dns_outlined, i.fileName),
         PackageItemKind.certificate => (Icons.key_outlined, i.fileName),
         PackageItemKind.package => (Icons.folder_zip_outlined, i.fileName),
+        PackageItemKind.kml => (Icons.travel_explore, i.fileName),
         PackageItemKind.file => (Icons.insert_drive_file_outlined, i.fileName),
       };
 
@@ -314,6 +295,7 @@ class _PackageSheetState extends State<_PackageSheet> {
         PackageItemKind.serverSettings => 'Server settings',
         PackageItemKind.certificate => 'Certificate',
         PackageItemKind.package => 'Package inside this one',
+        PackageItemKind.kml => 'KML: points, lines, areas and image overlays',
         PackageItemKind.file => 'File (kept, not used by this app)',
       };
 

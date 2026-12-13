@@ -7,11 +7,13 @@ import 'package:provider/provider.dart';
 
 import '../app_state.dart';
 import '../core/geo.dart';
+import '../core/map/kml.dart';
 import '../core/tak/missions.dart';
 import '../core/tak/tak_connection.dart' show LinkState;
 import '../core/tak/tak_http.dart';
 import 'item_sheet.dart';
 import 'layers_sheet.dart' show formatBytes;
+import 'more_screen.dart' show showImportResult;
 import 'settings_screen.dart' show SectionHeader;
 
 void _toast(BuildContext context, String text) =>
@@ -364,8 +366,30 @@ class _MissionDetailScreenState extends State<MissionDetailScreen> {
     try {
       final bytes = await app.downloadMissionFile(_id, f);
       if (mounted) setState(() => _working = null);
+      // KML and KMZ can go straight onto the map.
+      if (KmlFile.looksLike(bytes, f.name) && mounted) {
+        final onMap = await showDialog<bool>(
+          context: context,
+          builder: (d) => AlertDialog(
+            title: Text(f.name),
+            content: const Text('Put its points, lines, areas and image overlays on the map, or save the file?'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Save the file')),
+              FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('Put on the map')),
+            ],
+          ),
+        );
+        if (onMap == null) return;
+        if (onMap) {
+          final result = await app.importFile(bytes, f.name);
+          if (mounted) await showImportResult(context, result);
+          return;
+        }
+      }
       final saved = await FilePicker.saveFile(dialogTitle: 'Save ${f.name}', fileName: f.name, bytes: bytes);
       if (saved != null) messenger.showSnackBar(SnackBar(content: Text('Saved ${f.name}')));
+    } on FormatException catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(e.message)));
     } catch (e) {
       messenger.showSnackBar(SnackBar(content: Text('Download failed: ${TakHttp.describe(e)}')));
     } finally {

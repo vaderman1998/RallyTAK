@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:xml/xml.dart';
 
 import '../settings.dart';
+import 'cert_info.dart';
 
 Future<Directory> _certDir() async {
   final docs = await getApplicationDocumentsDirectory();
@@ -33,6 +34,15 @@ class ProvisioningException implements Exception {
   final String message;
   @override
   String toString() => message;
+}
+
+/// The server answered the sign-in with a certificate this device has no
+/// way to check: it is self-signed, or signed by a private authority whose
+/// truststore was not supplied. Carries what the user needs to decide
+/// whether to go on.
+class UntrustedServerException extends ProvisioningException {
+  UntrustedServerException(this.cert) : super("The server's certificate could not be verified");
+  final CertInfo cert;
 }
 
 // ---------------------------------------------------------------------------
@@ -185,12 +195,29 @@ Future<ServerConfig> enrollWithServer({
   String? caP12Path,
   String caP12Password = 'atakatak',
   bool allowUntrusted = false,
+  String? acceptFingerprint,
 }) async {
   final ctx = SecurityContext(withTrustedRoots: caP12Path == null);
   if (caP12Path != null) ctx.setTrustedCertificates(caP12Path, password: caP12Password);
+  // The connection is made here so that a certificate the device cannot
+  // check is let through only when it is the one the user accepted, and
+  // that is settled before the password goes anywhere.
   final client = HttpClient(context: ctx)
     ..connectionTimeout = const Duration(seconds: 15)
-    ..badCertificateCallback = (_, _, _) => allowUntrusted;
+    ..connectionFactory = (uri, _, _) async => ConnectionTask.fromSocket<Socket>(() async {
+          final raw = await Socket.connect(uri.host, uri.port, timeout: const Duration(seconds: 15));
+          try {
+            return await secureChecked(raw,
+                host: uri.host,
+                context: ctx,
+                trusted: [?acceptFingerprint],
+                allowAny: allowUntrusted,
+                timeout: const Duration(seconds: 15));
+          } catch (_) {
+            raw.destroy();
+            rethrow;
+          }
+        }(), () {});
   final auth = 'Basic ${base64Encode(utf8.encode('$username:$password'))}';
   final base = 'https://$host:$enrollPort/Marti/api/tls';
 
@@ -205,7 +232,11 @@ Future<ServerConfig> enrollWithServer({
         req.add(utf8.encode(body));
       }
       res = await req.close().timeout(const Duration(seconds: 30));
-    } on HandshakeException {
+    } on HandshakeException catch (e) {
+      if (isCertificateFailure(e)) {
+        final cert = await probeCertificate(host, enrollPort, context: ctx);
+        if (cert != null) throw UntrustedServerException(cert);
+      }
       throw ProvisioningException("The server's certificate is not trusted. Supply its truststore, "
           'or allow an untrusted certificate if you are sure of the server.');
     } on SocketException catch (e) {
@@ -237,7 +268,7 @@ Future<ServerConfig> enrollWithServer({
     // 3. Have the server sign it.
     final signed = await call(
       'POST',
-      '$base/signClient/v2?clientUid=${Uri.encodeQueryComponent(clientUid)}&version=RallyTAK-0.27.2',
+      '$base/signClient/v2?clientUid=${Uri.encodeQueryComponent(clientUid)}&version=RallyTAK-0.28.0',
       body: _pemBody(generated.csrPem),
     );
 
