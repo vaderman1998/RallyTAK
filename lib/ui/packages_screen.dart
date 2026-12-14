@@ -1,9 +1,6 @@
-import 'dart:io';
-
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:path/path.dart' as p;
 import 'package:provider/provider.dart';
 
 import '../app_state.dart';
@@ -48,7 +45,7 @@ class _PackagesScreenState extends State<PackagesScreen> {
     if (path == null) return;
     setState(() => _busy = true);
     try {
-      final result = await app.importFile(await File(path).readAsBytes(), p.basename(path));
+      final result = await app.importPath(path);
       if (mounted) await _showResult(result);
     } on FormatException catch (e) {
       if (mounted) _toast(context, e.message);
@@ -351,62 +348,58 @@ class _PackageSheetState extends State<_PackageSheet> {
     final problem = await app.postPackage(widget.record, server.config.id);
     if (!mounted) return;
     setState(() => _working = false);
-    _toast(context, problem == null ? 'Posted on ${server.config.name} for everyone there' : 'Not posted: $problem');
+    if (problem == null) return _toast(context, 'Posted on ${server.config.name} for everyone there');
+    // A failure stays up until read; a passing message is easy to miss.
+    await showDialog<void>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: const Text('Not posted'),
+        content: Text('$problem.\n\nSettings, then Diagnostic log shows what ${server.config.name} answered.'),
+        actions: [TextButton(onPressed: () => Navigator.pop(d), child: const Text('OK'))],
+      ),
+    );
   }
 
+  /// Sends to people through whichever way reaches each: the server they
+  /// are heard on, or straight to their device on the local network.
   Future<void> _send() async {
     final app = context.read<AppState>();
-    final servers = app.connections.values.where((c) => c.config.tls && c.state.value == LinkState.connected).toList();
-    if (servers.isEmpty) return _toast(context, 'Connect to a TAK server (TLS) to send packages');
-    var server = servers.first;
+    final viaServer = {
+      for (final c in app.contacts.values) c.uid: ?app.packageServerFor(c),
+    };
+    final direct = {for (final c in app.directContacts) c.uid};
+    final people = app.contacts.values.where((c) => viaServer.containsKey(c.uid) || direct.contains(c.uid)).toList()
+      ..sort((a, b) => a.displayName.toLowerCase().compareTo(b.displayName.toLowerCase()));
+    if (people.isEmpty) {
+      return _toast(
+          context,
+          app.contacts.isEmpty
+              ? 'Nobody is in reach. Connect to a TAK server, or turn on Network mesh to send over local WiFi.'
+              : 'Nobody in reach can be sent a package. It goes through a TAK server (TLS) or over local WiFi, '
+                  'not over a radio.');
+    }
     final chosen = <String>{};
     final go = await showDialog<bool>(
       context: context,
       builder: (d) => StatefulBuilder(builder: (d, setD) {
-        final people = app.contactsOn(server.config.id);
         return AlertDialog(
           title: Text('Send "${widget.record.name}"'),
           contentPadding: const EdgeInsets.fromLTRB(0, 12, 0, 0),
           content: SizedBox(
             width: double.maxFinite,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
+            child: ListView(
+              shrinkWrap: true,
               children: [
-                if (servers.length > 1)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 24),
-                    child: DropdownButton<String>(
-                      isExpanded: true,
-                      value: server.config.id,
-                      items: [
-                        for (final s in servers) DropdownMenuItem(value: s.config.id, child: Text(s.config.name)),
-                      ],
-                      onChanged: (id) => setD(() {
-                        server = servers.firstWhere((s) => s.config.id == id);
-                        chosen.clear();
-                      }),
-                    ),
+                for (final c in people)
+                  CheckboxListTile(
+                    dense: true,
+                    value: chosen.contains(c.uid),
+                    title: Text(c.displayName),
+                    subtitle: Text(viaServer.containsKey(c.uid)
+                        ? 'Through ${viaServer[c.uid]!.config.name}'
+                        : 'Straight to their device over local WiFi'),
+                    onChanged: (on) => setD(() => on == true ? chosen.add(c.uid) : chosen.remove(c.uid)),
                   ),
-                if (people.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Text('Nobody is on ${server.config.name} right now.',
-                        style: const TextStyle(color: Colors.white60)),
-                  ),
-                Flexible(
-                  child: ListView(
-                    shrinkWrap: true,
-                    children: [
-                      for (final c in people)
-                        CheckboxListTile(
-                          dense: true,
-                          value: chosen.contains(c.uid),
-                          title: Text(c.displayName),
-                          onChanged: (on) => setD(() => on == true ? chosen.add(c.uid) : chosen.remove(c.uid)),
-                        ),
-                    ],
-                  ),
-                ),
               ],
             ),
           ),
@@ -419,10 +412,35 @@ class _PackageSheetState extends State<_PackageSheet> {
     );
     if (go != true || !mounted) return;
     setState(() => _working = true);
-    final problem = await app.sendPackage(widget.record, server.config.id, chosen.toList());
+    var sent = 0;
+    final problems = <String>[];
+    final byServer = <String, List<String>>{};
+    for (final uid in chosen.where(viaServer.containsKey)) {
+      (byServer[viaServer[uid]!.config.id] ??= []).add(uid);
+    }
+    for (final entry in byServer.entries) {
+      final problem = await app.sendPackage(widget.record, entry.key, entry.value);
+      problem == null ? sent += entry.value.length : problems.add(problem);
+    }
+    final nearby = chosen.where((uid) => !viaServer.containsKey(uid)).toList();
+    if (nearby.isNotEmpty) {
+      final r = await app.sendPackageDirect(widget.record, nearby);
+      sent += r.sent;
+      if (r.problem != null) {
+        problems.add(r.problem!);
+      } else if (r.missed.isNotEmpty) {
+        problems.add('could not reach ${r.missed.join(', ')}');
+      }
+    }
     if (!mounted) return;
     setState(() => _working = false);
-    _toast(context, problem == null ? 'Sent to ${chosen.length} ${chosen.length == 1 ? 'person' : 'people'}' : 'Not sent: $problem');
+    final ok = sent == 0 ? '' : 'Sent to $sent ${sent == 1 ? 'person' : 'people'}. ';
+    _toast(
+        context,
+        problems.isEmpty
+            ? '${ok}You are told when each has it.'
+            : '$ok${sent == 0 ? 'Not sent' : 'Problem'}: ${problems.join('; ')}. '
+                'Settings, Diagnostic log has the details.');
   }
 
   @override

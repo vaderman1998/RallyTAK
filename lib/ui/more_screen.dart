@@ -1,8 +1,5 @@
-import 'dart:io';
-
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:path/path.dart' as p;
 import 'package:provider/provider.dart';
 
 import '../app_state.dart';
@@ -31,12 +28,12 @@ class _MoreScreenState extends State<MoreScreen> {
   Future<void> _importFile() async {
     final app = context.read<AppState>();
     final messenger = ScaffoldMessenger.of(context);
-    final picked = await FilePicker.pickFiles(dialogTitle: 'Choose a KML, KMZ or data package file');
+    final picked = await FilePicker.pickFiles(dialogTitle: 'Choose a KML, KMZ, offline map or data package file');
     final path = picked.firstOrNull?.path;
     if (path == null) return;
     setState(() => _busy = true);
     try {
-      final result = await app.importFile(await File(path).readAsBytes(), p.basename(path));
+      final result = await app.importPath(path);
       if (mounted) await showImportResult(context, result);
     } on FormatException catch (e) {
       messenger.showSnackBar(SnackBar(content: Text(e.message)));
@@ -106,7 +103,7 @@ class _MoreScreenState extends State<MoreScreen> {
           ListTile(
             leading: const Icon(Icons.file_open_outlined),
             title: const Text('Import a file'),
-            subtitle: const Text('KML or KMZ (points, lines, areas and image overlays) or a data package'),
+            subtitle: const Text('KML or KMZ, an offline map (MBTiles, GeoPackage) or a data package'),
             enabled: !_busy,
             onTap: _importFile,
           ),

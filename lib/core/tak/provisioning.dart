@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -8,6 +9,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:xml/xml.dart';
 
+import '../app_log.dart';
 import '../settings.dart';
 import 'cert_info.dart';
 
@@ -127,7 +129,9 @@ class EnrollLink {
   final String username;
   final String token;
 
-  /// Set only when the code gives the host as `host:port`.
+  /// Set only when the code gives the host as `host:port`. As in a TAK
+  /// connect string, that is the port positions and chat stream over
+  /// (usually 8089), not the one sign-in uses (8446).
   final int? port;
 
   /// Returns null when [text] is not an enrollment link.
@@ -195,7 +199,69 @@ Future<ServerConfig> enrollWithServer({
   String? caP12Path,
   String caP12Password = 'atakatak',
   bool allowUntrusted = false,
-  String? acceptFingerprint,
+  List<String> acceptFingerprints = const [],
+}) async {
+  try {
+    return await _enroll(
+      host: host,
+      username: username,
+      password: password,
+      clientUid: clientUid,
+      enrollPort: enrollPort,
+      streamPort: streamPort,
+      name: name,
+      caP12Path: caP12Path,
+      caP12Password: caP12Password,
+      allowUntrusted: allowUntrusted,
+      acceptFingerprints: acceptFingerprints,
+    );
+  } on _NotASignInPort {
+    // The port given is not where the server takes sign-ins; most often it
+    // is the streaming port, entered or scanned in its place. Sign-in is on
+    // 8446 unless the server was set up otherwise.
+    if (enrollPort == defaultEnrollPort) {
+      throw ProvisioningException('$host answered on port $enrollPort, but not as a TAK sign-in service. '
+          'Ask your administrator which port certificate enrollment uses.');
+    }
+    try {
+      return await _enroll(
+        host: host,
+        username: username,
+        password: password,
+        clientUid: clientUid,
+        enrollPort: defaultEnrollPort,
+        streamPort: streamPort == 8089 ? enrollPort : streamPort,
+        name: name,
+        caP12Path: caP12Path,
+        caP12Password: caP12Password,
+        allowUntrusted: allowUntrusted,
+        acceptFingerprints: acceptFingerprints,
+      );
+    } on _NotASignInPort {
+      throw ProvisioningException('Neither port $enrollPort nor port $defaultEnrollPort on $host takes sign-ins. '
+          'Port $enrollPort looks like the streaming port; ask your administrator for the enrollment port.');
+    }
+  }
+}
+
+/// The port TAK servers take certificate enrollment on unless set otherwise.
+const int defaultEnrollPort = 8446;
+
+/// The port answered, but not with HTTP: it is not an enrollment port.
+class _NotASignInPort implements Exception {}
+
+Future<ServerConfig> _enroll({
+  required String host,
+  required String username,
+  required String password,
+  required String clientUid,
+  required int enrollPort,
+  required int streamPort,
+  String? name,
+  String? caP12Path,
+  required String caP12Password,
+  required bool allowUntrusted,
+  List<String> acceptFingerprints = const [],
 }) async {
   final ctx = SecurityContext(withTrustedRoots: caP12Path == null);
   if (caP12Path != null) ctx.setTrustedCertificates(caP12Path, password: caP12Password);
@@ -210,7 +276,7 @@ Future<ServerConfig> enrollWithServer({
             return await secureChecked(raw,
                 host: uri.host,
                 context: ctx,
-                trusted: [?acceptFingerprint],
+                trusted: acceptFingerprints,
                 allowAny: allowUntrusted,
                 timeout: const Duration(seconds: 15));
           } catch (_) {
@@ -236,13 +302,23 @@ Future<ServerConfig> enrollWithServer({
       if (isCertificateFailure(e)) {
         final cert = await probeCertificate(host, enrollPort, context: ctx);
         if (cert != null) throw UntrustedServerException(cert);
+      } else if (enrollPort != defaultEnrollPort) {
+        // A streaming port turns away a caller with no client certificate.
+        throw _NotASignInPort();
       }
       throw ProvisioningException("The server's certificate is not trusted. Supply its truststore, "
           'or allow an untrusted certificate if you are sure of the server.');
     } on SocketException catch (e) {
       throw ProvisioningException('Could not reach $host:$enrollPort (${e.osError?.message ?? e.message})');
+    } on HttpException {
+      // The streaming port speaks TLS but not HTTP: it takes the request
+      // and hangs up.
+      throw _NotASignInPort();
+    } on TimeoutException {
+      throw ProvisioningException('$host:$enrollPort did not answer in time');
     }
     final text = await res.transform(utf8.decoder).join();
+    AppLog.add('sign-in', '$method $host:$enrollPort${Uri.parse(url).path} -> ${res.statusCode}');
     if (res.statusCode == 401) throw ProvisioningException('Wrong username or password');
     if (res.statusCode == 403) throw ProvisioningException('This account is not allowed to enroll');
     if (res.statusCode != 200) throw ProvisioningException('Server answered HTTP ${res.statusCode}');
@@ -268,7 +344,7 @@ Future<ServerConfig> enrollWithServer({
     // 3. Have the server sign it.
     final signed = await call(
       'POST',
-      '$base/signClient/v2?clientUid=${Uri.encodeQueryComponent(clientUid)}&version=RallyTAK-0.28.0',
+      '$base/signClient/v2?clientUid=${Uri.encodeQueryComponent(clientUid)}&version=RallyTAK-0.29.1',
       body: _pemBody(generated.csrPem),
     );
 

@@ -364,7 +364,9 @@ class _EnrollScreenState extends State<EnrollScreen> {
   late final _host = TextEditingController(text: widget.link?.host);
   late final _user = TextEditingController(text: widget.link?.username);
   late final _pass = TextEditingController(text: widget.link?.token);
-  late final _enrollPort = TextEditingController(text: '${widget.link?.port ?? 8446}');
+  // A port in a scanned code is the streaming port, as in a TAK connect string.
+  final _enrollPort = TextEditingController(text: '$defaultEnrollPort');
+  late final _streamPort = TextEditingController(text: '${widget.link?.port ?? 8089}');
 
   @override
   void initState() {
@@ -376,15 +378,28 @@ class _EnrollScreenState extends State<EnrollScreen> {
     }
   }
 
-  final _streamPort = TextEditingController(text: '8089');
   final _caPw = TextEditingController(text: 'atakatak');
   String? _caPath;
   bool _untrusted = false;
   bool _busy = false;
   String? _error;
 
-  Future<void> _go({String? acceptFingerprint}) async {
-    final host = _host.text.trim();
+  Future<void> _go({List<String> accepted = const []}) async {
+    // An address pasted with its scheme or streaming port is tidied first.
+    var host = _host.text.trim().replaceFirst(RegExp(r'^[a-zA-Z]+://'), '').split('/').first;
+    final colon = host.lastIndexOf(':');
+    if (colon > 0 && host.indexOf(':') == colon) {
+      final port = int.tryParse(host.substring(colon + 1));
+      if (port != null) {
+        host = host.substring(0, colon);
+        if (port == defaultEnrollPort) {
+          _enrollPort.text = '$port';
+        } else {
+          _streamPort.text = '$port';
+        }
+      }
+    }
+    if (host != _host.text) _host.text = host;
     if (host.isEmpty || _user.text.trim().isEmpty || _pass.text.isEmpty) {
       return setState(() => _error = 'Enter the server address, username and password');
     }
@@ -404,7 +419,7 @@ class _EnrollScreenState extends State<EnrollScreen> {
         caP12Path: _caPath,
         caP12Password: _caPw.text,
         allowUntrusted: _untrusted,
-        acceptFingerprint: acceptFingerprint,
+        acceptFingerprints: accepted,
       );
       // An unverified sign-in leaves nothing to verify the stream with unless
       // the server sent its CA; only then carry the choice over.
@@ -412,7 +427,7 @@ class _EnrollScreenState extends State<EnrollScreen> {
       // The certificate accepted for the sign-in stays trusted for this
       // server, and only that one: the connection is otherwise checked
       // against the certificate authority the server handed out.
-      if (acceptFingerprint != null) server.trustedCerts = [acceptFingerprint];
+      if (accepted.isNotEmpty) server.trustedCerts = [...accepted];
       app.saveServer(server);
       if (mounted) {
         _toast(context, 'Signed in. Connecting to ${server.name}…');
@@ -421,16 +436,18 @@ class _EnrollScreenState extends State<EnrollScreen> {
     } on UntrustedServerException catch (e) {
       if (!mounted) return;
       setState(() => _busy = false);
-      // Asked once: a second refusal means the certificate changed between
-      // tries, which is not something to wave through.
-      if (acceptFingerprint == null &&
+      // A server can show one certificate on the port first tried and
+      // another on its sign-in port, so this may be asked twice; the same
+      // certificate coming back refused is not asked about again.
+      final again = accepted.contains(e.cert.fingerprint) || accepted.length >= 2;
+      if (!again &&
           await askToTrustCertificate(context,
               host: host, cert: e.cert, action: 'Trust and sign in', sendsPassword: true)) {
-        if (mounted) await _go(acceptFingerprint: e.cert.fingerprint);
+        if (mounted) await _go(accepted: [...accepted, e.cert.fingerprint]);
       } else if (mounted) {
-        setState(() => _error = acceptFingerprint == null
-            ? 'Not signed in: the server could not be verified. If you have its truststore, add it under Advanced.'
-            : 'Not signed in: the server presented a different certificate the second time.');
+        setState(() => _error = again
+            ? 'Not signed in: the server kept presenting certificates that could not be verified.'
+            : 'Not signed in: the server could not be verified. If you have its truststore, add it under Advanced.');
       }
     } on ProvisioningException catch (e) {
       if (mounted) setState(() => _error = e.message);

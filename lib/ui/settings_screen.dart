@@ -11,6 +11,7 @@ import '../core/settings.dart';
 import '../core/tak/tak_connection.dart';
 import 'admin_lock_screen.dart';
 import 'beartooth_screen.dart';
+import 'diagnostics_screen.dart';
 import 'exit_dialog.dart';
 import 'guide_screen.dart';
 import 'maps_screen.dart';
@@ -511,6 +512,14 @@ class SettingsScreen extends StatelessWidget {
             trailing: const Icon(Icons.chevron_right),
             onTap: () =>
                 Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const GuideScreen())),
+          ),
+          ListTile(
+            leading: const Icon(Icons.receipt_long_outlined),
+            title: const Text('Diagnostic log'),
+            subtitle: const Text('What the app did on its connections, for working out why something failed'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () =>
+                Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const DiagnosticsScreen())),
           ),
           const ListTile(
               leading: Icon(Icons.info_outline), title: Text('RallyTAK'), subtitle: Text('Version $takvVersion')),

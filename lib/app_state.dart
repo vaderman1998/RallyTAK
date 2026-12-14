@@ -13,6 +13,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:uuid/uuid.dart';
 
 import 'core/beartooth/beartooth_service.dart';
+import 'core/app_log.dart';
 import 'core/chat_groups.dart';
 import 'core/cot/cot_builders.dart';
 import 'core/cot/cot_event.dart';
@@ -30,6 +31,7 @@ import 'core/tak/device_profile.dart';
 import 'core/tak/mesh_sa.dart';
 import 'core/tak/missions.dart';
 import 'core/tak/package_client.dart';
+import 'core/tak/package_host.dart';
 import 'core/tak/provisioning.dart';
 import 'core/tak/server_groups.dart';
 import 'core/tak/tak_connection.dart';
@@ -225,6 +227,7 @@ class AppState extends ChangeNotifier {
     try {
       await Future.wait<void>([
         Future<void>.sync(meshSa.stop),
+        Future<void>.sync(packageHost.stop),
         Future<void>.sync(meshtastic.disconnect),
         Future<void>.sync(beartooth.disconnect),
       ]).timeout(const Duration(seconds: 3));
@@ -2187,6 +2190,30 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// Brings in the file at [path], whatever it is: an offline map (MBTiles,
+  /// ATAK-style SQLite or GeoPackage), KML or KMZ, or a data package.
+  /// Throws [FormatException] when it is none of those.
+  Future<PackageImport> importPath(String path) async {
+    final name = p.basename(path);
+    final head = await File(path).openRead(0, 16).fold<List<int>>([], (a, b) => a..addAll(b));
+    if (!String.fromCharCodes(head).startsWith('SQLite format 3')) {
+      return importFile(await File(path).readAsBytes(), name);
+    }
+    // Offline maps can run to gigabytes, so the file is copied, never read
+    // into memory. The copy keeps the map working if the original is moved.
+    final dest = p.join(await TileStore.mapsDir(), name);
+    final copied = !p.equals(dest, path);
+    if (copied) await File(path).copy(dest);
+    try {
+      final sources = await TileStore.describeFile(dest);
+      addSources(sources);
+      return PackageImport(p.basenameWithoutExtension(name))..maps = sources.length;
+    } catch (_) {
+      if (copied) await File(dest).delete().catchError((_) => File(dest));
+      rethrow;
+    }
+  }
+
   /// Brings in a file the user picked: KML or KMZ onto the map, anything
   /// else as a data package. Throws [FormatException] when it is neither.
   Future<PackageImport> importFile(Uint8List bytes, String fileName) async {
@@ -2257,8 +2284,12 @@ class AppState extends ChangeNotifier {
     final Uint8List zip;
     try {
       zip = await (await packageFile(r)).readAsBytes();
+      AppLog.add('package', 'sending ${r.fileName} (${zip.length} bytes) through ${conn.config.name} '
+          'to ${names.length} contact${names.length == 1 ? '' : 's'}');
       url = await PackageClient.upload(conn.config, r.fileName, zip, settings.uid);
+      AppLog.add('package', 'uploaded; recipients fetch it from $url');
     } catch (e) {
+      AppLog.add('package', 'upload failed: ${TakHttp.describe(e)}');
       return TakHttp.describe(e);
     }
     final share = FileShare(
@@ -2281,6 +2312,114 @@ class AppState extends ChangeNotifier {
     await _savePackages();
     notifyListeners();
     return null;
+  }
+
+  // ---- packages without a server ------------------------------------------
+
+  /// Hands packages straight to devices on the same network.
+  final PackageHost packageHost = PackageHost();
+
+  /// Contacts a package can be handed to with no server: ones heard on the
+  /// local network that say where they take direct traffic.
+  List<CotEvent> get directContacts =>
+      contacts.values.where((c) => MeshSa.directAddress(c) != null).toList()
+        ..sort((a, b) => a.displayName.toLowerCase().compareTo(b.displayName.toLowerCase()));
+
+  /// The server a contact is heard through, when it is one a package can be
+  /// sent through right now.
+  TakConnection? packageServerFor(CotEvent contact) => contact.source != CotSource.server
+      ? null
+      : connections.values
+          .where((c) => c.config.tls && c.isConnected && c.config.name == contact.sourceName)
+          .firstOrNull;
+
+  Future<void> _startPackageHost() async {
+    if (packageHost.running) return;
+    HostIdentity? identity;
+    try {
+      // Made once and kept: generating it takes a few seconds.
+      final docs = (await getApplicationDocumentsDirectory()).path;
+      final cert = File(p.join(docs, 'certs', 'direct-host.pem'));
+      final key = File(p.join(docs, 'certs', 'direct-host.key'));
+      if (await cert.exists() && await key.exists()) {
+        identity = HostIdentity(await cert.readAsString(), await key.readAsString());
+      } else {
+        identity = await HostIdentity.generate();
+        await cert.parent.create(recursive: true);
+        await cert.writeAsString(identity.certPem);
+        await key.writeAsString(identity.keyPem);
+      }
+    } catch (e) {
+      AppLog.add('direct', 'no secure port: $e');
+    }
+    await packageHost.start(identity: identity);
+  }
+
+  /// Offers a package straight to contacts on the local network, with no
+  /// server: each is told an address on this device and fetches the file
+  /// from it. Returns how many were told, who could not be reached, and a
+  /// reason when nothing could be sent at all.
+  Future<({int sent, List<String> missed, String? problem})> sendPackageDirect(
+      PackageRecord r, List<String> contactUids) async {
+    ({int sent, List<String> missed, String? problem}) fail(String why) => (sent: 0, missed: const [], problem: why);
+    if (!canSharePoints || !canShareShapes) return fail(sharingBlockedText);
+    if (!meshSa.running.value) return fail('Turn on Network mesh to send without a server');
+    final Uint8List zip;
+    try {
+      zip = await (await packageFile(r)).readAsBytes();
+      await _startPackageHost();
+    } catch (e) {
+      AppLog.add('direct', 'could not start: $e');
+      return fail('This device could not start handing out the file');
+    }
+    final hash = DataPackage.sha256Of(zip);
+    final missed = <String>[];
+    var sent = 0;
+    for (final uid in contactUids) {
+      final c = contacts[uid];
+      final to = c == null ? null : MeshSa.directAddress(c);
+      if (c == null || to == null) {
+        missed.add(c?.displayName ?? uid);
+        continue;
+      }
+      final callsign = c.callsign ?? c.displayName;
+      final own = await PackageHost.addressFacing(to.host);
+      if (own == null) return fail('This device has no address on the local network');
+      final share = FileShare(
+        fileName: r.fileName,
+        url: packageHost.urlFor(packageHost.offer(zip, r.fileName), own, settings.callsign),
+        size: zip.length,
+        sha256: hash,
+        senderUid: settings.uid,
+        senderCallsign: settings.callsign,
+        name: r.name,
+        peerHosted: true,
+        httpsPort: packageHost.httpsPort,
+      );
+      final ackUid = const Uuid().v4();
+      _pendingAcks[ackUid] = (r.id, callsign);
+      final told = await meshSa.sendDirect(
+          share.toEvent(toCallsigns: [callsign], ackUid: ackUid, lat: fix?.latitude ?? 0, lon: fix?.longitude ?? 0),
+          host: to.host,
+          port: to.port,
+          udp: to.udp);
+      AppLog.add('direct', '${told ? 'offered' : 'could not offer'} ${r.fileName} to $callsign at '
+          '${to.host}:${to.port} from $own:${packageHost.httpPort}');
+      if (told) {
+        r.sentTo[callsign] = 'sent';
+        sent++;
+      } else {
+        _pendingAcks.remove(ackUid);
+        missed.add(callsign);
+      }
+    }
+    await _savePackages();
+    notifyListeners();
+    return (
+      sent: sent,
+      missed: missed,
+      problem: sent == 0 ? 'could not reach ${missed.join(', ')} on the local network' : null,
+    );
   }
 
   /// The packages a server holds for everyone. Throws a [TakApiException]
@@ -2336,6 +2475,8 @@ class AppState extends ChangeNotifier {
     final record = packages.where((r) => r.id == id).firstOrNull;
     if (record == null) return;
     record.sentTo[callsign] = ack.success ? 'received' : 'failed${ack.reason.isEmpty ? '' : ': ${ack.reason}'}';
+    AppLog.add('package', '$callsign answered about ${record.fileName}: '
+        '${ack.success ? 'received' : 'failed'}${ack.reason.isEmpty ? '' : ' (${ack.reason})'}');
     notice.value = ack.success
         ? '$callsign received "${record.name}"'
         : '$callsign could not get "${record.name}"${ack.reason.isEmpty ? '' : ': ${ack.reason}'}';

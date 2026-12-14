@@ -311,7 +311,10 @@ class FileShare {
     final now = DateTime.now().toUtc();
     final d = StringBuffer()
       ..write('<fileshare filename="${e(fileName)}" senderUrl="${e(url)}" sizeInBytes="$size" sha256="$sha256"')
-      ..write(' senderUid="${e(senderUid)}" senderCallsign="${e(senderCallsign)}" name="${e(name)}"/>')
+      ..write(' senderUid="${e(senderUid)}" senderCallsign="${e(senderCallsign)}" name="${e(name)}"')
+      // Held on this device, not on a server; the secure port is where a
+      // recipient that prefers one fetches it instead.
+      ..write(peerHosted ? ' peerHosted="true"${httpsPort == null ? '' : ' httpsPort="$httpsPort"'}/>' : '/>')
       ..write('<ackrequest uid="${e(ackUid)}" ackrequested="true" tag="${e(name)}"/>');
     if (toCallsigns.isNotEmpty) {
       d.write('<marti>');

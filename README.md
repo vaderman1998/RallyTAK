@@ -145,6 +145,10 @@ This replaces switching on **Accept any server certificate**, which trusts whate
 
 **More → Data packages** imports, makes and sends packages of map items and files. Server settings inside a package are only used when you import the file yourself or fetch it from your own server, never from a package someone sent you.
 
+**Send** lists every contact a package can reach and says how: through a TAK server, or straight to their device over local WiFi. Sending straight to a device needs no server. It needs **Network mesh** turned on and both devices on the same network; the other device (RallyTAK, ATAK, WinTAK or iTAK) fetches the file from yours, so keep the app open until the package shows as received.
+
+When a package will not send or a server will not connect, **Settings → Diagnostic log** lists what the app asked each server and what came back. It can be copied to send to whoever is helping. It is kept only while the app is open.
+
 ### Network mesh (no server)
 
 Join the same WiFi network as the others and turn on **Settings → Network mesh**. Anyone on that network running ATAK, WinTAK, iTAK or RallyTAK appears on the map. Some public and guest networks block this kind of traffic.

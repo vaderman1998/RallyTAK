@@ -91,6 +91,11 @@ class PackageClient {
     final have = await TakHttp.send(c, 'GET', TakHttp.uri(c, '/Marti/sync/missionquery', {'hash': hash}));
     if (have.status == 200) {
       url = have.text.trim();
+    } else if (have.status == 401 || have.status == 403) {
+      throw TakApiException(
+          'The server did not accept this device for data packages (error ${have.status}). '
+          'Its admin may need to allow them for your account',
+          status: have.status);
     } else if (have.status != 404) {
       throw TakApiException('The server could not be asked about the package (error ${have.status})',
           status: have.status);

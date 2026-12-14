@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import '../cot/cot_builders.dart';
 import '../cot/cot_event.dart';
 import '../proto/wire.dart';
+import '../app_log.dart';
 import '../settings.dart';
 import 'cert_info.dart';
 import 'takproto.dart';
@@ -125,6 +126,7 @@ class TakConnection {
       lastError.value = null;
       refusedCert.value = null;
       state.value = LinkState.connected;
+      AppLog.add('server', '${config.name}: connected to ${config.host}:${config.port}');
 
       _sub = socket.listen(
         _onData,
@@ -387,6 +389,7 @@ class TakConnection {
 
   void _fail(String reason) {
     if (!_running) return;
+    if (lastError.value != reason) AppLog.add('server', '${config.name} (${config.host}:${config.port}): $reason');
     lastError.value = reason;
     final heldFor = _connectedAt == null ? Duration.zero : DateTime.now().difference(_connectedAt!);
     if (heldFor > const Duration(seconds: 10)) _attempt = 0;

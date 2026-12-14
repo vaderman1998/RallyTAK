@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import '../app_log.dart';
 import '../settings.dart';
 import 'tak_connection.dart';
 
@@ -80,10 +81,20 @@ class TakHttp {
       final res = await req.close().timeout(limit);
       final out = BytesBuilder(copy: false);
       await res.forEach(out.add).timeout(limit);
-      return TakResponse(res.statusCode, out.takeBytes());
+      final bytes = out.takeBytes();
+      // A refusal usually says why in its first line.
+      final why = res.statusCode >= 400
+          ? ': ${utf8.decode(bytes.take(160).toList(), allowMalformed: true).replaceAll(RegExp(r'\s+'), ' ')}'
+          : '';
+      // What a server that turned the request away wants instead.
+      final asks = res.headers.value(HttpHeaders.wwwAuthenticateHeader);
+      AppLog.add('api', '$method ${uri.host}:${uri.port}${uri.path} -> ${res.statusCode} '
+          '(${bytes.length} bytes)${asks == null ? '' : ' [server asks for: $asks]'}$why');
+      return TakResponse(res.statusCode, bytes);
     } on TakApiException {
       rethrow;
     } catch (e) {
+      AppLog.add('api', '$method ${uri.host}:${uri.port}${uri.path} failed: ${TakConnection.describeError(e)}');
       throw TakApiException(TakConnection.describeError(e));
     } finally {
       client.close(force: true);

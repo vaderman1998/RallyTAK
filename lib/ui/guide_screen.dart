@@ -145,13 +145,18 @@ const List<GuideTopic> guideTopics = [
       'To bring one in, choose "Import a file" for a .zip on this phone, or "Get from a TAK server" to browse '
           'what is posted on a server.',
       'To make one, choose "New package from map items" and tick the markers, routes and shapes to include.',
-      'Tap a package to "Send" it to people on a server, "Post on server" for anyone to fetch, or "Save as file".',
+      'Tap a package to "Send" it to contacts, "Post on server" for anyone to fetch, or "Save as file".',
+      'The list of contacts says how each one is reached: through a TAK server, or straight to their device over '
+          'local WiFi when no server is involved.',
     ],
     intro: 'A data package is a single file holding map items, map sources and attachments.',
     notes: [
       'Packages sent to you by a teammate arrive by themselves and appear in this list.',
       'Server settings inside a package are only used when you import the file yourself or fetch it from your own '
           'server, never from a package someone sent you.',
+      'Sending without a server needs Network mesh turned on and both devices on the same WiFi or local network. '
+          'The other device fetches the file from this one, so keep the app open until it shows as received.',
+      'If something will not send, Settings, then Diagnostic log shows what the server answered.',
       'Deleting a package leaves what it brought in on the map.',
     ],
   ),
